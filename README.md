@@ -39,14 +39,32 @@ or download the `TurboRAMCache-installers` artifact from the latest
 > The installer is not code-signed yet, so Windows SmartScreen may show a
 > warning. Click **More info → Run anyway**.
 
-## 🧠 How it works
+## 🧠 How it works (in simple words)
 
-TurboRAM Cache reads your most-used files sequentially (HDD-friendly) so
-Windows keeps them in its standby cache in RAM. Next time you open them,
-they come from RAM instead of the spinning disk. Because it uses the
-standby cache, Task Manager's "In use" number does not grow — check the
-**Cached** value under Performance → Memory, or the app's own
-*Windows Cached RAM* card.
+Think of your hard disk (HDD) as a big, slow store room, and your RAM as a
+small, super-fast table next to you.
+
+1. **You choose folders** — for example your game folder or your study files.
+2. **The app learns** — it checks which files you open again and again.
+   Files you use often get a higher score. Old, unused files get a low score.
+3. **It keeps the best files on the table (RAM)** — the app reads those files
+   once, in a smooth order that is gentle on your hard disk. Windows then
+   keeps them in RAM, ready to use.
+4. **Next time is fast** — when you open the same file or game again, Windows
+   gives it from RAM, not from the slow disk. So it opens much faster.
+5. **It refreshes by itself** — every few minutes the app re-checks and keeps
+   the cache fresh. If your RAM gets busy with other apps, the cache
+   automatically becomes smaller. Your other apps always come first.
+6. **RAM Boost cleans up** — when you press the boost button, the app asks
+   other programs to let go of RAM they are not really using. Nothing is
+   closed or deleted; Windows can give the RAM back any time.
+
+> **Why does Task Manager not show more RAM usage?**
+> Because the cached files live in Windows' *standby cache*. That memory is
+> counted as "Available", not "In use" — Windows can free it instantly if
+> another app needs it. To see it, open Task Manager → Performance → Memory
+> and look at the **Cached** number, or check the *Windows Cached RAM* card
+> inside TurboRAM Cache.
 
 ### Honest limitations
 
@@ -79,6 +97,12 @@ cargo test --manifest-path crates/cache-engine/Cargo.toml
 - `src-tauri` — Tauri 2 app: commands, tray, settings, autostart, monitor.
 - `ui` — dashboard frontend (HTML/CSS/JS, no build step).
 - `tools/make_icons.py` — generates the 3D icon set (pure stdlib Python).
+
+## 👤 Author
+
+Made by **Antim Rudra Ame** 🇧🇩
+Built together with **Muse** (Meta's personal AI agent) — idea, design,
+Rust/Tauri code, and releases were created in pair-programming sessions.
 
 ## 📄 License
 
