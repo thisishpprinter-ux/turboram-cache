@@ -291,8 +291,9 @@ fn remove_folder(state: State<AppState>, path: String) -> Settings {
 /// Without it this call simply fails and we fall back gracefully.
 #[cfg(windows)]
 fn raise_working_set_limit(budget: u64) {
+    use windows::Win32::System::Memory::SetProcessWorkingSetSizeEx;
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, SetProcessWorkingSetSizeEx, QUOTA_LIMITS_HARDWS_MIN_DISABLE,
+        GetCurrentProcess, QUOTA_LIMITS_HARDWS_MIN_DISABLE,
     };
     let min = budget.saturating_add(64 * 1024 * 1024) as usize;
     let max = budget.saturating_add(256 * 1024 * 1024) as usize;
@@ -522,12 +523,13 @@ fn warm_once(state: &AppState, is_refresh: bool) {
         // times; recording ourselves would teach the app nothing.
         inner.cached_paths = picked.iter().map(|f| f.path.clone()).collect();
         inner.pinned = pinned;
+        let cached_files = inner.status.cached_files;
         log(
             &mut inner,
             format!(
                 "{}: {} file, {:.0} MB ({}){}.",
                 if is_refresh { "Refresh" } else { "Cache ready" },
-                inner.status.cached_files,
+                cached_files,
                 picked_bytes as f64 / 1048576.0,
                 pin_mode,
                 if skipped.is_empty() {
@@ -864,15 +866,15 @@ fn foreground_pid() -> u32 {
 }
 
 #[tauri::command]
-async fn ram_boost(state: State<'_, AppState>) -> BoostResult {
+async fn ram_boost(state: State<'_, AppState>) -> Result<BoostResult, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || ram_boost_inner(&state))
+    Ok(tauri::async_runtime::spawn_blocking(move || ram_boost_inner(&state))
         .await
         .unwrap_or(BoostResult {
             processes_trimmed: 0,
             freed_mb: 0.0,
             message: "RAM Boost cholte parlo na.".into(),
-        })
+        }))
 }
 
 #[derive(Serialize)]
@@ -908,13 +910,15 @@ fn temp_cleanup_size() -> f64 {
 async fn optimize(
     state: State<'_, AppState>,
     delete_temp: bool,
-) -> OptimizeResult {
+) -> Result<OptimizeResult, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || optimize_inner(&state, delete_temp))
-        .await
-        .unwrap_or(OptimizeResult {
-            message: "Optimize cholte parlo na.".into(),
-        })
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || optimize_inner(&state, delete_temp))
+            .await
+            .unwrap_or(OptimizeResult {
+                message: "Optimize cholte parlo na.".into(),
+            }),
+    )
 }
 
 fn optimize_inner(state: &AppState, delete_temp: bool) -> OptimizeResult {
