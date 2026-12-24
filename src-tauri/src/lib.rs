@@ -14,6 +14,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, State, WindowEvent};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub folders: Vec<String>,
     pub cache_gb: f64,
@@ -21,6 +22,11 @@ pub struct Settings {
     pub refresh_min: u64,
     pub auto_cache: bool,
     pub profile: String,
+    pub auto_boost: bool,
+    pub auto_boost_threshold: u64,
+    pub boost_interval_min: u64,
+    pub game_mode: bool,
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -32,6 +38,11 @@ impl Default for Settings {
             refresh_min: 10,
             auto_cache: true,
             profile: "balanced".into(),
+            auto_boost: false,
+            auto_boost_threshold: 85,
+            boost_interval_min: 0,
+            game_mode: false,
+            language: "bn".into(),
         }
     }
 }
@@ -48,6 +59,8 @@ pub struct Status {
     pub last_mb_per_sec: f64,
     pub cached_ram: u64,
     pub refresh_count: u64,
+    pub top_files: Vec<String>,
+    pub game_detected: String,
     pub log: Vec<String>,
 }
 
@@ -193,6 +206,20 @@ fn warm_once(state: &AppState, is_refresh: bool) {
     let picked = select_files(candidates, limit);
     let paths: Vec<PathBuf> = picked.iter().map(|f| f.path.clone()).collect();
     let picked_bytes: u64 = picked.iter().map(|f| f.size).sum();
+    let top_files: Vec<String> = picked
+        .iter()
+        .take(10)
+        .map(|f| {
+            format!(
+                "{} ({:.0} MB)",
+                f.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| f.path.display().to_string()),
+                f.size as f64 / 1048576.0
+            )
+        })
+        .collect();
 
     if paths.is_empty() {
         let mut inner = state.inner.lock().unwrap();
@@ -211,6 +238,7 @@ fn warm_once(state: &AppState, is_refresh: bool) {
     inner.status.cached_files = report.files_done;
     inner.status.cached_bytes = picked_bytes;
     inner.status.last_mb_per_sec = report.mb_per_sec();
+    inner.status.top_files = top_files;
     if is_refresh {
         inner.status.refresh_count += 1;
     }
@@ -347,8 +375,7 @@ struct BoostResult {
 /// (trim their working sets). Windows can page the data back in when an
 /// app needs it, so this is a gentle cleanup, not a kill. System and
 /// critical processes are always skipped.
-#[tauri::command]
-fn ram_boost(state: State<AppState>) -> BoostResult {
+fn ram_boost_inner(state: &AppState) -> BoostResult {
     const SKIP: &[&str] = &[
         "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
         "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
@@ -414,6 +441,141 @@ fn ram_boost(state: State<AppState>) -> BoostResult {
     }
 }
 
+#[tauri::command]
+fn ram_boost(state: State<AppState>) -> BoostResult {
+    ram_boost_inner(&state)
+}
+
+#[derive(Serialize)]
+struct OptimizeResult {
+    message: String,
+}
+
+/// One-click Optimize: RAM Boost + cache refresh + old temp files cleanup.
+#[tauri::command]
+fn optimize(state: State<AppState>) -> OptimizeResult {
+    let boost = ram_boost_inner(&state);
+    // Clean temp files older than a day (best effort, locked files skipped).
+    let mut cleaned_mb = 0.0f64;
+    if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+        let cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file()
+                    && meta.modified().map(|t| t < cutoff).unwrap_or(false)
+                    && std::fs::remove_file(entry.path()).is_ok()
+                {
+                    cleaned_mb += meta.len() as f64 / 1048576.0;
+                }
+            }
+        }
+    }
+    let has_folders = !state.inner.lock().unwrap().settings.folders.is_empty();
+    if has_folders {
+        start_cache_inner(&state);
+    }
+    let message = format!(
+        "Optimize done: {:.0} MB RAM mukto, {:.0} MB temp porishkar{}.",
+        boost.freed_mb,
+        cleaned_mb,
+        if has_folders { ", cache refresh shuru" } else { "" }
+    );
+    {
+        let mut inner = state.inner.lock().unwrap();
+        log(&mut inner, message.clone());
+    }
+    OptimizeResult { message }
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    message: String,
+}
+
+#[tauri::command]
+fn check_update() -> UpdateInfo {
+    // The GitHub repo is private, so an unauthenticated update check cannot
+    // read it. Report the current version honestly instead of faking one.
+    UpdateInfo {
+        current: env!("CARGO_PKG_VERSION").to_string(),
+        message: format!(
+            "Current version v{}. Repo private bole auto update check ekhono chalu na — notun version Muse baniye debe.",
+            env!("CARGO_PKG_VERSION")
+        ),
+    }
+}
+
+const GAME_PROCESSES: &[&str] = &[
+    "gta5.exe", "rdr2.exe", "valorant.exe", "valorant-win64-shipping.exe",
+    "cs2.exe", "csgo.exe", "dota2.exe", "league of legends.exe",
+    "fortniteclient-win64-shipping.exe", "pubg.exe", "tslgame.exe",
+    "apex legends.exe", "r5apex.exe", "eldenring.exe", "witcher3.exe",
+    "cyberpunk2077.exe", "minecraft.exe", "javaw.exe", "robloxplayerbeta.exe",
+    "fifa23.exe", "fc24.exe", "fc25.exe", "efootball.exe", "genshinimpact.exe",
+    "starrail.exe", "wow.exe", "overwatch.exe", "destiny2.exe", "warframe.x64.exe",
+];
+
+/// Background monitor: auto RAM Boost (threshold / interval) + Game Mode.
+fn monitor_loop(state: AppState) {
+    let mut last_boost = std::time::Instant::now() - Duration::from_secs(3600);
+    let mut game_was_running = false;
+    loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let settings = state.inner.lock().unwrap().settings.clone();
+        let (total, _free, used) = ram_info();
+        let used_pct = if total > 0 { used * 100 / total } else { 0 };
+        let since_boost = last_boost.elapsed().as_secs();
+
+        if settings.auto_boost
+            && used_pct >= settings.auto_boost_threshold
+            && since_boost >= 600
+        {
+            ram_boost_inner(&state);
+            last_boost = std::time::Instant::now();
+            continue;
+        }
+        if settings.boost_interval_min > 0
+            && since_boost >= settings.boost_interval_min * 60
+        {
+            ram_boost_inner(&state);
+            last_boost = std::time::Instant::now();
+            continue;
+        }
+        if settings.game_mode {
+            let mut system = System::new();
+            system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            let game = system
+                .processes()
+                .values()
+                .map(|p| p.name().to_string_lossy().to_lowercase())
+                .find(|name| GAME_PROCESSES.contains(&name.as_str()));
+            match game {
+                Some(name) if !game_was_running => {
+                    game_was_running = true;
+                    {
+                        let mut inner = state.inner.lock().unwrap();
+                        inner.status.game_detected = name.clone();
+                        log(&mut inner, format!("Game Mode: {name} cholche, boost + cache!"));
+                    }
+                    ram_boost_inner(&state);
+                    last_boost = std::time::Instant::now();
+                    if !settings.folders.is_empty() {
+                        start_cache_inner(&state);
+                    }
+                }
+                None if game_was_running => {
+                    game_was_running = false;
+                    let mut inner = state.inner.lock().unwrap();
+                    inner.status.game_detected = String::new();
+                    log(&mut inner, "Game bondho, Game Mode off.");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 pub fn run() {
     let state = AppState {
         inner: Arc::new(Mutex::new(Inner {
@@ -445,7 +607,9 @@ pub fn run() {
             stop_cache,
             clear_cache,
             benchmark,
-            ram_boost
+            ram_boost,
+            optimize,
+            check_update
         ])
         .setup(move |app| {
             // Load saved settings.
@@ -498,6 +662,9 @@ pub fn run() {
             if should_auto {
                 start_cache_inner(&setup_state);
             }
+            // Background monitor: auto boost + game mode.
+            let monitor_state = setup_state.clone();
+            std::thread::spawn(move || monitor_loop(monitor_state));
             Ok(())
         })
         .on_window_event(|window, event| {

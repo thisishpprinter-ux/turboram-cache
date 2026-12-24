@@ -14,6 +14,11 @@ async function loadSettings() {
   $("maxFileMb").value = settings.max_file_mb;
   $("refreshMin").value = settings.refresh_min;
   $("autoCache").checked = settings.auto_cache;
+  $("autoBoost").checked = !!settings.auto_boost;
+  $("boostThreshold").value = settings.auto_boost_threshold || 85;
+  $("boostInterval").value = settings.boost_interval_min || 0;
+  $("gameMode").checked = !!settings.game_mode;
+  applyLanguage(settings.language || "bn");
   renderFolders();
   try {
     const { isEnabled } = window.__TAURI__.autostart;
@@ -47,6 +52,10 @@ async function saveSettings() {
   settings.max_file_mb = parseInt($("maxFileMb").value, 10) || 512;
   settings.refresh_min = parseInt($("refreshMin").value, 10) || 10;
   settings.auto_cache = $("autoCache").checked;
+  settings.auto_boost = $("autoBoost").checked;
+  settings.auto_boost_threshold = parseInt($("boostThreshold").value, 10) || 85;
+  settings.boost_interval_min = parseInt($("boostInterval").value, 10) || 0;
+  settings.game_mode = $("gameMode").checked;
   await invoke("save_settings", { settings });
 }
 
@@ -87,6 +96,22 @@ async function refreshStatus() {
       : "Goti: — MB/s";
     $("refreshText").textContent = s.refresh_count + " bar";
     $("cachedRamText").textContent = fmtGB(s.cached_ram || 0);
+    const top = $("topFiles");
+    const topText = (s.top_files || []).join("|");
+    if (top.dataset.v !== topText) {
+      top.dataset.v = topText;
+      top.innerHTML = "";
+      for (const f of s.top_files || []) {
+        const li = document.createElement("li");
+        li.textContent = "⚡ " + f;
+        top.appendChild(li);
+      }
+      $("noTopFiles").style.display = (s.top_files || []).length ? "none" : "block";
+    }
+    if (s.game_detected) {
+      pill.textContent = "🎮 Game Mode: " + s.game_detected;
+      pill.className = "pill busy";
+    }
     $("startBtn").disabled = s.running;
     $("stopBtn").disabled = !s.running;
 
@@ -138,7 +163,7 @@ $("benchBtn").onclick = async () => {
 $("cacheGb").oninput = () => {
   $("cacheGbVal").textContent = Number($("cacheGb").value).toFixed(1) + " GB";
 };
-for (const id of ["profile", "cacheGb", "maxFileMb", "refreshMin", "autoCache"]) {
+for (const id of ["profile", "cacheGb", "maxFileMb", "refreshMin", "autoCache", "autoBoost", "boostThreshold", "boostInterval", "gameMode"]) {
   $(id).addEventListener("change", saveSettings);
 }
 $("autostart").addEventListener("change", async (e) => {
@@ -148,10 +173,56 @@ $("autostart").addEventListener("change", async (e) => {
     else await autostart.disable();
   } catch (err) { console.error(err); }
 });
-$("themeBtn").onclick = () => {
-  document.body.classList.toggle("dark");
-  $("themeBtn").textContent = document.body.classList.contains("dark") ? "☀️" : "🌙";
+
+
+$("optimizeBtn").onclick = async () => {
+  const btn = $("optimizeBtn");
+  btn.disabled = true;
+  btn.textContent = "✨ Optimize hocche...";
+  try {
+    const r = await invoke("optimize");
+    btn.textContent = "✨ " + r.message;
+  } catch (e) { console.error(e); }
+  setTimeout(() => { btn.disabled = false; btn.textContent = "✨ One-click Optimize"; }, 5000);
+  refreshStatus();
 };
+$("updateBtn").onclick = async () => {
+  try {
+    const r = await invoke("check_update");
+    $("updateBtn").textContent = "v" + r.current + " (latest)";
+    alert(r.message);
+  } catch (e) { console.error(e); }
+};
+
+// Language toggle: Bangla / English
+const I18N = {
+  bn: { folders: "Cache folder", settings: "Settings", topFiles: "RAM-e thaka top file" },
+  en: { folders: "Cache folders", settings: "Settings", topFiles: "Top files in RAM" },
+};
+function applyLanguage(lang) {
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.dataset.i18n;
+    if (I18N[lang] && I18N[lang][key]) el.textContent = I18N[lang][key];
+  });
+  $("langBtn").textContent = lang === "bn" ? "English" : "বাংলা";
+}
+$("langBtn").onclick = async () => {
+  settings.language = settings.language === "en" ? "bn" : "en";
+  applyLanguage(settings.language);
+  await invoke("save_settings", { settings });
+};
+
+// Drag & drop folders onto the window to add them.
+try {
+  window.__TAURI__.webviewWindow.getCurrentWebviewWindow().onDragDropEvent(async (event) => {
+    if (event.payload.type === "drop") {
+      for (const path of event.payload.paths || []) {
+        settings = await invoke("add_folder", { path });
+      }
+      renderFolders();
+    }
+  });
+} catch (e) { console.error(e); }
 
 loadSettings().then(refreshStatus);
 setInterval(refreshStatus, 1000);

@@ -11,13 +11,13 @@
   <div class="brand">
     <div class="logo">⚡</div>
     <div>
-      <h1>TurboRAM Cache <span class="version">v0.2.0</span></h1>
+      <h1>TurboRAM Cache <span class="version">v0.3.0</span></h1>
       <p>Extra RAM diye HDD fast koro</p>
     </div>
   </div>
   <div class="header-actions">
     <span id="statusPill" class="pill off">● Bondho</span>
-    <button id="themeBtn" class="ghost" title="Theme">🌙</button>
+    <button id="langBtn" class="ghost" title="Language">বাংলা</button>
   </div>
 </header>
 <main>
@@ -51,14 +51,14 @@
   </section>
   <section class="panel">
     <div class="panel-head">
-      <h2>Cache folder</h2>
+      <h2 data-i18n="folders">Cache folder</h2>
       <button id="addFolderBtn" class="primary">➕ Folder Add</button>
     </div>
     <ul id="folderList" class="folders"></ul>
     <p id="noFolder" class="muted">Ekono folder add koroni. HDD-r game / software / project folder add koro.</p>
   </section>
   <section class="panel">
-    <h2>Settings</h2>
+    <h2 data-i18n="settings">Settings</h2>
     <div class="grid">
       <label>Profile
         <select id="profile">
@@ -79,6 +79,14 @@
       </label>
       <label class="check"><input type="checkbox" id="autoCache" checked> App khulle auto-cache</label>
       <label class="check"><input type="checkbox" id="autostart"> Windows-er sathe start</label>
+      <label class="check"><input type="checkbox" id="autoBoost"> Auto RAM Boost (RAM beshi hole)</label>
+      <label>Auto boost threshold (%)
+        <input type="number" id="boostThreshold" min="60" max="98" value="85">
+      </label>
+      <label>Boost interval (minute, 0 = off)
+        <input type="number" id="boostInterval" min="0" max="720" value="0">
+      </label>
+      <label class="check"><input type="checkbox" id="gameMode"> Game Mode (game cholle auto boost+cache)</label>
     </div>
   </section>
   <section class="actions">
@@ -86,6 +94,13 @@
     <button id="stopBtn" class="big" disabled>⏹ Stop</button>
     <button id="clearBtn" class="big">Clear Cache</button>
     <button id="boostBtn" class="big boost">🚀 RAM Boost</button>
+    <button id="optimizeBtn" class="big primary">✨ One-click Optimize</button>
+    <button id="updateBtn" class="big">Update check</button>
+  </section>
+  <section class="panel">
+    <h2 data-i18n="topFiles">RAM-e thaka top file</h2>
+    <ul id="topFiles" class="folders"></ul>
+    <p id="noTopFiles" class="muted">Cache start korle ekhane file list dekhabe. Folder drag kore app-e chere dileo add hobe.</p>
   </section>
   <section class="panel">
     <h2>Log</h2>

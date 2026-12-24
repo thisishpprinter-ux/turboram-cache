@@ -1,6 +1,6 @@
 [package]
 name = "turboram-cache"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "TurboRAM Cache — RAM file cache for hard drives"
 license = "MIT"
