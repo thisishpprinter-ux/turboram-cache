@@ -101,7 +101,7 @@ cargo test --manifest-path crates/cache-engine/Cargo.toml
 ## 👤 Author
 
 Made by **Antim Rudra Ame** 🇧🇩
-Built together with **Muse** (Meta's personal AI agent) — idea, design,
+Built together with **Muse** 
 Rust/Tauri code, and releases were created in pair-programming sessions.
 
 ## 📄 License
