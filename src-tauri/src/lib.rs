@@ -291,10 +291,10 @@ fn remove_folder(state: State<AppState>, path: String) -> Settings {
 /// Without it this call simply fails and we fall back gracefully.
 #[cfg(windows)]
 fn raise_working_set_limit(budget: u64) {
-    use windows::Win32::System::Memory::SetProcessWorkingSetSizeEx;
-    use windows::Win32::System::Threading::{
-        GetCurrentProcess, QUOTA_LIMITS_HARDWS_MIN_DISABLE,
+    use windows::Win32::System::Memory::{
+        SetProcessWorkingSetSizeEx, QUOTA_LIMITS_HARDWS_MIN_DISABLE,
     };
+    use windows::Win32::System::Threading::GetCurrentProcess;
     let min = budget.saturating_add(64 * 1024 * 1024) as usize;
     let max = budget.saturating_add(256 * 1024 * 1024) as usize;
     unsafe {
