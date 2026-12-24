@@ -61,7 +61,7 @@ function drawChart() {
     const y = canvas.height - (v / 100) * (canvas.height - 4) - 2;
     i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
   });
-  ctx.strokeStyle = "#12808a";
+  ctx.strokeStyle = "#2dd4bf";
   ctx.lineWidth = 2;
   ctx.stroke();
 }
@@ -86,6 +86,7 @@ async function refreshStatus() {
       ? "Shesh goti: " + Math.round(s.last_mb_per_sec) + " MB/s"
       : "Goti: — MB/s";
     $("refreshText").textContent = s.refresh_count + " bar";
+    $("cachedRamText").textContent = fmtGB(s.cached_ram || 0);
     $("startBtn").disabled = s.running;
     $("stopBtn").disabled = !s.running;
 
@@ -109,6 +110,20 @@ $("addFolderBtn").onclick = async () => {
 };
 $("startBtn").onclick = async () => { await saveSettings(); await invoke("start_cache"); refreshStatus(); };
 $("stopBtn").onclick = async () => { await invoke("stop_cache"); refreshStatus(); };
+$("boostBtn").onclick = async () => {
+  const btn = $("boostBtn");
+  btn.disabled = true;
+  btn.textContent = "🚀 Boost hocche...";
+  try {
+    const r = await invoke("ram_boost");
+    btn.textContent = "🚀 " + Math.round(r.freed_mb) + " MB mukto!";
+  } catch (e) {
+    btn.textContent = "🚀 RAM Boost";
+    console.error(e);
+  }
+  setTimeout(() => { btn.disabled = false; btn.textContent = "🚀 RAM Boost"; }, 3500);
+  refreshStatus();
+};
 $("clearBtn").onclick = async () => { await invoke("clear_cache"); refreshStatus(); };
 $("benchBtn").onclick = async () => {
   $("benchText").textContent = "Mapchi...";

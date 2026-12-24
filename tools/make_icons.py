@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate TurboRAM Cache icons (PNG + ICO) with only the stdlib.
 
-Teal rounded square with a yellow lightning bolt. Run before `tauri build`
+3D glossy teal rounded square with a yellow lightning bolt (contrasts with the deep-orange app background). Run before `tauri build`
 so binary icons never need to be committed.
 """
 import os
@@ -29,17 +29,32 @@ def inside(px, py, poly):
     return inside_flag
 
 
+def _lerp(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,)
+
+
 def pixel(x, y, size):
     u, v = (x + 0.5) / size, (y + 0.5) / size
-    r = 0.20
-    # rounded-rect test
+    r = 0.22
     dx = max(r - u, 0.0, u - (1 - r))
     dy = max(r - v, 0.0, v - (1 - r))
     if dx * dx + dy * dy > r * r:
         return CLEAR
+    # 3D teal body: diagonal gradient, darker at the bottom edge.
+    base = _lerp((45, 212, 191), (19, 78, 74), (u * 0.35 + v * 0.85))
+    # Glossy highlight sweeping across the top half.
+    gloss = max(0.0, 1.0 - abs(v - 0.18 - u * 0.25) * 3.2) * 0.45
+    base = _lerp(base, (255, 255, 255), gloss * (1.0 - v))
+    # Bolt drop shadow, offset down-right.
+    if inside(u - 0.025, v - 0.035, BOLT):
+        base = _lerp(base, (0, 0, 0), 0.45)
+    # Bolt with its own yellow-to-orange gradient.
     if inside(u, v, BOLT):
-        return YELLOW
-    return TEAL
+        return _lerp((253, 224, 71), (245, 158, 11), v)
+    # Thin bright rim along the top edge for a bevelled look.
+    if v < 0.035:
+        base = _lerp(base, (255, 255, 255), 0.55)
+    return base
 
 
 def png_bytes(size):

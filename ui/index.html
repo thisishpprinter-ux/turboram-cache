@@ -11,7 +11,7 @@
   <div class="brand">
     <div class="logo">⚡</div>
     <div>
-      <h1>TurboRAM Cache</h1>
+      <h1>TurboRAM Cache <span class="version">v0.2.0</span></h1>
       <p>Extra RAM diye HDD fast koro</p>
     </div>
   </div>
@@ -32,6 +32,11 @@
       <span class="card-label">Cached</span>
       <strong id="cachedText">0 file • 0 MB</strong>
       <span class="card-sub" id="speedText">Goti: — MB/s</span>
+    </div>
+    <div class="card">
+      <span class="card-label">Windows Cached RAM</span>
+      <strong id="cachedRamText">—</strong>
+      <span class="card-sub">Standby cache (Task Manager-e In use-e dekha jay na)</span>
     </div>
     <div class="card">
       <span class="card-label">Refresh</span>
@@ -80,6 +85,7 @@
     <button id="startBtn" class="primary big">▶ Start Cache</button>
     <button id="stopBtn" class="big" disabled>⏹ Stop</button>
     <button id="clearBtn" class="big">Clear Cache</button>
+    <button id="boostBtn" class="big boost">🚀 RAM Boost</button>
   </section>
   <section class="panel">
     <h2>Log</h2>

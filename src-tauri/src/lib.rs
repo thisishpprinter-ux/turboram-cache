@@ -46,6 +46,7 @@ pub struct Status {
     pub free_ram: u64,
     pub used_ram: u64,
     pub last_mb_per_sec: f64,
+    pub cached_ram: u64,
     pub refresh_count: u64,
     pub log: Vec<String>,
 }
@@ -94,6 +95,15 @@ fn ram_info() -> (u64, u64, u64) {
     )
 }
 
+/// Approximate Windows standby/cached RAM: available minus truly free.
+fn cached_ram_info() -> u64 {
+    let mut system = System::new();
+    system.refresh_memory();
+    system
+        .available_memory()
+        .saturating_sub(system.free_memory())
+}
+
 #[tauri::command]
 fn get_status(state: State<AppState>) -> Status {
     let (total, free, used) = ram_info();
@@ -101,6 +111,7 @@ fn get_status(state: State<AppState>) -> Status {
     inner.status.total_ram = total;
     inner.status.free_ram = free;
     inner.status.used_ram = used;
+    inner.status.cached_ram = cached_ram_info();
     inner.status.clone()
 }
 
@@ -325,6 +336,84 @@ fn benchmark(state: State<AppState>) -> Result<BenchmarkResult, String> {
     })
 }
 
+#[derive(Serialize)]
+struct BoostResult {
+    processes_trimmed: usize,
+    freed_mb: f64,
+    message: String,
+}
+
+/// RAM Boost: ask other apps to release RAM they are not actively using
+/// (trim their working sets). Windows can page the data back in when an
+/// app needs it, so this is a gentle cleanup, not a kill. System and
+/// critical processes are always skipped.
+#[tauri::command]
+fn ram_boost(state: State<AppState>) -> BoostResult {
+    const SKIP: &[&str] = &[
+        "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+        "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
+        "dwm.exe", "explorer.exe", "fontdrvhost.exe", "sihost.exe",
+        "taskhostw.exe", "ctfmon.exe", "conhost.exe", "audiodg.exe",
+        "spoolsv.exe", "searchindexer.exe", "msmpeng.exe",
+        "securityhealthservice.exe", "wmiprvse.exe", "dllhost.exe",
+        "runtimebroker.exe", "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe", "textinputhost.exe",
+    ];
+    let own_pid = std::process::id();
+    let mut system = System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let before: u64 = system.processes().values().map(|p| p.memory()).sum();
+    let mut trimmed = 0usize;
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+        };
+        for (pid, process) in system.processes() {
+            let pid_u32 = pid.as_u32();
+            if pid_u32 <= 4 || pid_u32 == own_pid {
+                continue;
+            }
+            let name = process.name().to_string_lossy().to_lowercase();
+            if SKIP.contains(&name.as_str()) || process.memory() < 20 * 1024 * 1024 {
+                continue;
+            }
+            unsafe {
+                if let Ok(handle) = OpenProcess(
+                    PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION,
+                    false,
+                    pid_u32,
+                ) {
+                    if EmptyWorkingSet(handle).is_ok() {
+                        trimmed += 1;
+                    }
+                    let _ = CloseHandle(handle);
+                }
+            }
+        }
+    }
+
+    std::thread::sleep(Duration::from_millis(400));
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let after: u64 = system.processes().values().map(|p| p.memory()).sum();
+    let freed_mb = before.saturating_sub(after) as f64 / 1048576.0;
+    let message = format!(
+        "RAM Boost: {trimmed} app theke pray {freed_mb:.0} MB RAM mukto holo."
+    );
+    {
+        let mut inner = state.inner.lock().unwrap();
+        log(&mut inner, message.clone());
+    }
+    BoostResult {
+        processes_trimmed: trimmed,
+        freed_mb,
+        message,
+    }
+}
+
 pub fn run() {
     let state = AppState {
         inner: Arc::new(Mutex::new(Inner {
@@ -355,7 +444,8 @@ pub fn run() {
             start_cache,
             stop_cache,
             clear_cache,
-            benchmark
+            benchmark,
+            ram_boost
         ])
         .setup(move |app| {
             // Load saved settings.
