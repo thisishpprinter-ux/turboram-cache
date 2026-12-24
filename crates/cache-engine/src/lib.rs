@@ -108,6 +108,35 @@ impl UsageTracker {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Export history for saving to disk: (path, count, last_seen_unix_secs).
+    pub fn export(&self) -> Vec<(String, u32, u64)> {
+        self.entries
+            .iter()
+            .map(|(path, e)| {
+                (
+                    path.to_string_lossy().to_string(),
+                    e.count,
+                    e.last_seen
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0),
+                )
+            })
+            .collect()
+    }
+
+    pub fn import(&mut self, rows: Vec<(String, u32, u64)>) {
+        for (path, count, secs) in rows {
+            self.entries.insert(
+                PathBuf::from(path),
+                UsageEntry {
+                    count,
+                    last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+                },
+            );
+        }
+    }
 }
 
 /// Score a file's cache value.
@@ -221,6 +250,87 @@ pub fn select_files(mut candidates: Vec<FileCandidate>, limit_bytes: u64) -> Vec
         }
     }
     picked
+}
+
+/// A file that did not fit the budget, with the reason shown to the user.
+#[derive(Debug, Clone)]
+pub struct SkippedFile {
+    pub path: PathBuf,
+    pub size: u64,
+    pub reason: String,
+}
+
+/// Like select_files, but also returns what was skipped and why.
+/// If everything fits, everything is picked and skipped is empty.
+pub fn select_with_skipped(
+    mut candidates: Vec<FileCandidate>,
+    limit_bytes: u64,
+) -> (Vec<FileCandidate>, Vec<SkippedFile>) {
+    candidates.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut picked = Vec::new();
+    let mut skipped = Vec::new();
+    let mut total: u64 = 0;
+    for candidate in candidates {
+        if total + candidate.size <= limit_bytes {
+            total += candidate.size;
+            picked.push(candidate);
+        } else {
+            skipped.push(SkippedFile {
+                path: candidate.path,
+                size: candidate.size,
+                reason: "budget full (lower priority)".into(),
+            });
+        }
+    }
+    (picked, skipped)
+}
+
+/// Safe cache budget: never exceed the user's budget, always leave at
+/// least max(1 GiB, 15% of total RAM) available for Windows and other apps,
+/// and never take more than half of total RAM.
+pub fn safe_budget(configured: u64, total_ram: u64, available_ram: u64) -> u64 {
+    let reserve = (total_ram as f64 * 0.15) as u64;
+    let reserve = reserve.max(1024 * 1024 * 1024);
+    let by_available = available_ram.saturating_sub(reserve);
+    configured.min(by_available).min(total_ram / 2)
+}
+
+/// Real profile presets: (cache_gb, refresh_min, max_file_mb).
+pub fn profile_preset(profile: &str) -> Option<(f64, u64, u64)> {
+    match profile {
+        "game" => Some((4.0, 5, 1024)),
+        "study" => Some((1.0, 15, 256)),
+        "office" => Some((2.0, 10, 512)),
+        "balanced" => Some((2.0, 10, 512)),
+        _ => None,
+    }
+}
+
+/// True for a whole drive root or a Windows system folder, where caching
+/// everything would be wasteful or harmful. The UI warns before adding.
+pub fn is_dangerous_folder(path: &Path) -> bool {
+    let text = path
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('/', "\\");
+    let trimmed = text.trim_end_matches('\\');
+    // Drive root like "c:" or "c:\\"
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        return true;
+    }
+    const SYSTEM: &[&str] = &[
+        "\\windows",
+        "\\program files",
+        "\\program files (x86)",
+        "\\programdata",
+        "\\system volume information",
+        "\\$recycle.bin",
+    ];
+    SYSTEM.iter().any(|s| trimmed.ends_with(s) || trimmed.contains(&format!("{s}\\")))
 }
 
 /// Shrink the configured cache when RAM is under pressure so other apps
@@ -418,6 +528,53 @@ mod tests {
         let (bytes, _) = benchmark_read(&file).unwrap();
         assert_eq!(bytes, 3 * 1024 * 1024);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn skipped_files_have_reasons() {
+        let files = vec![candidate("a.bin", 800, 9.0), candidate("b.bin", 800, 1.0)];
+        let (picked, skipped) = select_with_skipped(files, 1000);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(skipped.len(), 1);
+        assert!(!skipped[0].reason.is_empty());
+        // Everything fits: nothing skipped.
+        let files = vec![candidate("a.bin", 100, 1.0)];
+        let (picked, skipped) = select_with_skipped(files, 1000);
+        assert_eq!(picked.len(), 1);
+        assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn safe_budget_leaves_reserve() {
+        let gb = 1024 * 1024 * 1024;
+        // 8 GB total, 3 GB available: reserve is max(1GB, 15%)=1.2GB.
+        let budget = safe_budget(4 * gb, 8 * gb, 3 * gb);
+        assert!(budget <= 3 * gb - gb);
+        // Almost no RAM available: budget collapses to zero, never negative.
+        assert_eq!(safe_budget(4 * gb, 8 * gb, gb / 2), 0);
+        // User budget is never exceeded.
+        assert!(safe_budget(gb, 32 * gb, 30 * gb) <= gb);
+    }
+
+    #[test]
+    fn profiles_and_dangerous_folders() {
+        assert_eq!(profile_preset("game"), Some((4.0, 5, 1024)));
+        assert!(profile_preset("nope").is_none());
+        assert!(is_dangerous_folder(Path::new("C:\\")));
+        assert!(is_dangerous_folder(Path::new("C:\\Windows")));
+        assert!(is_dangerous_folder(Path::new("D:\\Program Files\\Steam")));
+        assert!(!is_dangerous_folder(Path::new("D:\\Games\\GTA V")));
+    }
+
+    #[test]
+    fn tracker_history_roundtrip() {
+        let mut tracker = UsageTracker::new();
+        tracker.record(Path::new("a.bin"));
+        tracker.record(Path::new("a.bin"));
+        let rows = tracker.export();
+        let mut restored = UsageTracker::new();
+        restored.import(rows);
+        assert_eq!(restored.count_for(Path::new("a.bin")), 2);
     }
 
     #[test]

@@ -11,13 +11,13 @@
   <div class="brand">
     <div class="logo">⚡</div>
     <div>
-      <h1>TurboRAM Cache <span class="version">v0.3.0</span></h1>
-      <p>Extra RAM diye HDD fast koro</p>
+      <h1>TurboRAM Cache <span class="version">v0.4.0</span></h1>
+      <p data-i18n="tagline">Extra RAM diye HDD fast koro</p>
     </div>
   </div>
   <div class="header-actions">
     <span id="statusPill" class="pill off">● Bondho</span>
-    <button id="langBtn" class="ghost" title="Language">বাংলা</button>
+    <button id="langBtn" class="ghost" title="Language">English</button>
   </div>
 </header>
 <main>
@@ -29,38 +29,41 @@
       <canvas id="ramChart" width="220" height="36"></canvas>
     </div>
     <div class="card">
-      <span class="card-label">Cached</span>
+      <span class="card-label" data-i18n="pinned">Pinned in RAM</span>
       <strong id="cachedText">0 file • 0 MB</strong>
-      <span class="card-sub" id="speedText">Goti: — MB/s</span>
+      <span class="card-sub" id="pinModeText">—</span>
+      <div class="bar"><div id="progressBar"></div></div>
+      <span class="card-sub" id="progressText"></span>
     </div>
     <div class="card">
       <span class="card-label">Windows Cached RAM</span>
       <strong id="cachedRamText">—</strong>
-      <span class="card-sub">Standby cache (Task Manager-e In use-e dekha jay na)</span>
+      <span class="card-sub" data-i18n="cachedRamNote">Standby cache (Task Manager-e In use-e dekha jay na)</span>
     </div>
     <div class="card">
-      <span class="card-label">Refresh</span>
+      <span class="card-label" data-i18n="refresh">Refresh</span>
       <strong id="refreshText">0 bar</strong>
-      <span class="card-sub">Auto refresh cholche</span>
+      <span class="card-sub" id="etwText">ETW: —</span>
     </div>
     <div class="card">
       <span class="card-label">Benchmark</span>
       <strong id="benchText">—</strong>
-      <button id="benchBtn" class="small">Goti mapo</button>
+      <button id="benchBtn" class="small" data-i18n="measure">Goti mapo</button>
+      <span class="card-sub" data-i18n="benchNote">Disk (unbuffered) → RAM</span>
     </div>
   </section>
   <section class="panel">
     <div class="panel-head">
       <h2 data-i18n="folders">Cache folder</h2>
-      <button id="addFolderBtn" class="primary">➕ Folder Add</button>
+      <button id="addFolderBtn" class="primary" data-i18n="addFolder">➕ Folder Add</button>
     </div>
     <ul id="folderList" class="folders"></ul>
-    <p id="noFolder" class="muted">Ekono folder add koroni. HDD-r game / software / project folder add koro.</p>
+    <p id="noFolder" class="muted" data-i18n="noFolder">Ekono folder add koroni. HDD-r game / software / project folder add koro.</p>
   </section>
   <section class="panel">
     <h2 data-i18n="settings">Settings</h2>
     <div class="grid">
-      <label>Profile
+      <label><span data-i18n="profile">Profile</span>
         <select id="profile">
           <option value="balanced">Balanced</option>
           <option value="game">Game</option>
@@ -68,45 +71,42 @@
           <option value="office">Office</option>
         </select>
       </label>
-      <label>Cache size: <b id="cacheGbVal">2.0 GB</b>
+      <label><span data-i18n="cacheSize">Cache size</span>: <b id="cacheGbVal">2.0 GB</b>
         <input type="range" id="cacheGb" min="0.5" max="16" step="0.5" value="2">
       </label>
-      <label>Max file (MB)
+      <label><span data-i18n="maxFile">Max file (MB)</span>
         <input type="number" id="maxFileMb" min="16" max="8192" step="64" value="512">
       </label>
-      <label>Refresh (minute)
+      <label><span data-i18n="refreshMin">Refresh (minute)</span>
         <input type="number" id="refreshMin" min="2" max="120" value="10">
       </label>
-      <label class="check"><input type="checkbox" id="autoCache" checked> App khulle auto-cache</label>
-      <label class="check"><input type="checkbox" id="autostart"> Windows-er sathe start</label>
-      <label class="check"><input type="checkbox" id="autoBoost"> Auto RAM Boost (RAM beshi hole)</label>
-      <label>Auto boost threshold (%)
-        <input type="number" id="boostThreshold" min="60" max="98" value="85">
-      </label>
-      <label>Boost interval (minute, 0 = off)
-        <input type="number" id="boostInterval" min="0" max="720" value="0">
-      </label>
-      <label class="check"><input type="checkbox" id="gameMode"> Game Mode (game cholle auto boost+cache)</label>
+      <label class="check"><input type="checkbox" id="autoCache" checked> <span data-i18n="autoCache">App khulle auto-cache</span></label>
+      <label class="check"><input type="checkbox" id="autostart"> <span data-i18n="autostart">Windows-er sathe start</span></label>
+      <label class="check"><input type="checkbox" id="gameMode"> <span data-i18n="gameMode">Game Mode (game cholle auto cache, trim na)</span></label>
+      <label class="check"><input type="checkbox" id="etwLearning"> <span data-i18n="etw">ETW usage learning (admin lage)</span></label>
     </div>
   </section>
   <section class="actions">
-    <button id="startBtn" class="primary big">▶ Start Cache</button>
-    <button id="stopBtn" class="big" disabled>⏹ Stop</button>
-    <button id="clearBtn" class="big">Clear Cache</button>
+    <button id="startBtn" class="primary big" data-i18n="start">▶ Start Cache</button>
+    <button id="stopBtn" class="big" disabled data-i18n="stop">⏹ Stop</button>
+    <button id="releaseBtn" class="big" data-i18n="releaseAll">Release all</button>
     <button id="boostBtn" class="big boost">🚀 RAM Boost</button>
     <button id="optimizeBtn" class="big primary">✨ One-click Optimize</button>
-    <button id="updateBtn" class="big">Update check</button>
+    <button id="updateBtn" class="big" data-i18n="updateCheck">Update check</button>
   </section>
   <section class="panel">
     <h2 data-i18n="topFiles">RAM-e thaka top file</h2>
     <ul id="topFiles" class="folders"></ul>
-    <p id="noTopFiles" class="muted">Cache start korle ekhane file list dekhabe. Folder drag kore app-e chere dileo add hobe.</p>
+    <p id="noTopFiles" class="muted" data-i18n="noTopFiles">Cache start korle ekhane file list dekhabe. Folder drag kore app-e chere dileo add hobe.</p>
+    <h2 data-i18n="skipped" style="margin-top:14px">Budget-e dhoreni (skipped)</h2>
+    <ul id="skippedFiles" class="folders"></ul>
+    <p id="noSkipped" class="muted" data-i18n="noSkipped">Kichu skipped hoy ni.</p>
   </section>
   <section class="panel">
     <h2>Log</h2>
     <pre id="log"></pre>
   </section>
-  <p class="note">Note: Eta file-level RAM cache. PrimoCache-er moto driver-level block cache na — select kora folder-er file RAM-e warm thakbe, tai porer bar druto khulbe.</p>
+  <p class="note" data-i18n="note">Note: Eta file-level RAM cache, PrimoCache-er moto driver-level block cache na. Pinned file update korte chaile age Release all chap dao.</p>
 </main>
 <script src="app.js"></script>
 </body>

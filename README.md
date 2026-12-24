@@ -16,12 +16,16 @@ deep-orange modern UI with a 3D icon.
   refreshing automatically so they open much faster next time.
 - **Adaptive size** — cache budget shrinks when RAM is under pressure and
   grows when there is spare memory. Your other apps always come first.
-- **🚀 RAM Boost** — one click asks other apps to release RAM they are not
-  actively using (working-set trim). System processes are never touched.
-- **🤖 Auto RAM Boost** — boost automatically when RAM usage crosses your
-  threshold, or on a timer.
+- **📌 Pinned files (v0.4)** — selected files are memory-mapped read-only,
+  faulted into RAM, and VirtualLock-ed when Windows allows it. If locking
+  hits the Windows working-set limit, the app falls back to standby
+  warming and says so in the UI — no fake numbers.
+- **🚀 RAM Boost** — manual only, with a warning. One click asks other apps
+  to release RAM they are not actively using (working-set trim). System
+  processes, games, and the foreground app are never trimmed.
 - **🎮 Game Mode** — detects popular games (GTA V, Valorant, CS2, PUBG, Dota 2,
-  Fortnite, Minecraft, …) and auto-boosts + caches when they start.
+  Fortnite, Minecraft, …) and prepares the cache when they start.
+  Game Mode never trims memory.
 - **✨ One-click Optimize** — RAM Boost + temp cleanup + cache refresh together.
 - **Live dashboard** — RAM graph, Windows cached (standby) RAM, top cached
   files, cache speed, and a built-in benchmark.
@@ -72,6 +76,22 @@ small, super-fast table next to you.
   PrimoCache. It cannot cache a whole drive transparently or do defer-write.
 - First opens are not accelerated; repeat opens are.
 - It will not fix a failing SSD/HDD.
+- **VirtualLock is limited by Windows.** Locked pages are limited to about
+  the process minimum working set; raising it needs the
+  `SE_INC_BASE_PRIORITY_NAME` privilege (admin/power users). Without it,
+  only part of the cache can be locked — the UI shows the real locked size
+  and the fallback mode.
+- **Pinned (mapped) files can block updates.** While a file is mapped,
+  some updaters cannot truncate or replace it. Press **Release all**
+  before updating a game/software, then start the cache again. Folder
+  watching also reloads changed files automatically.
+- **ETW usage learning is not active yet.** Real file-open learning via
+  ETW (`Microsoft-Windows-Kernel-File`) needs an elevated session. The
+  setting exists, the app reports "not available" honestly, and learning
+  currently uses file access times plus saved history. Opened-pinned
+  statistics show "not available" instead of guessed numbers.
+- The benchmark's disk number uses `FILE_FLAG_NO_BUFFERING`; on an SSD or
+  with files already in standby it may still look fast.
 
 ## 🛠️ Build from source
 
@@ -101,7 +121,7 @@ cargo test --manifest-path crates/cache-engine/Cargo.toml
 ## 👤 Author
 
 Made by **Antim Rudra Ame** 🇧🇩
-Built together with **Muse** 
+Built together with **Muse** (Meta's personal AI agent) — idea, design,
 Rust/Tauri code, and releases were created in pair-programming sessions.
 
 ## 📄 License
