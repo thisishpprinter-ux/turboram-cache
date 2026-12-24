@@ -1,0 +1,8 @@
+[package]
+name = "cache-engine"
+version = "0.1.0"
+edition = "2021"
+description = "TurboRAM Cache engine: smart file selection and RAM warming"
+license = "MIT"
+
+[dependencies]

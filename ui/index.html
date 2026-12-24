@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TurboRAM Cache</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">⚡</div>
+    <div>
+      <h1>TurboRAM Cache</h1>
+      <p>Extra RAM diye HDD fast koro</p>
+    </div>
+  </div>
+  <div class="header-actions">
+    <span id="statusPill" class="pill off">● Bondho</span>
+    <button id="themeBtn" class="ghost" title="Theme">🌙</button>
+  </div>
+</header>
+<main>
+  <section class="cards">
+    <div class="card">
+      <span class="card-label">RAM</span>
+      <strong id="ramText">—</strong>
+      <div class="bar"><div id="ramBar"></div></div>
+      <canvas id="ramChart" width="220" height="36"></canvas>
+    </div>
+    <div class="card">
+      <span class="card-label">Cached</span>
+      <strong id="cachedText">0 file • 0 MB</strong>
+      <span class="card-sub" id="speedText">Goti: — MB/s</span>
+    </div>
+    <div class="card">
+      <span class="card-label">Refresh</span>
+      <strong id="refreshText">0 bar</strong>
+      <span class="card-sub">Auto refresh cholche</span>
+    </div>
+    <div class="card">
+      <span class="card-label">Benchmark</span>
+      <strong id="benchText">—</strong>
+      <button id="benchBtn" class="small">Goti mapo</button>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Cache folder</h2>
+      <button id="addFolderBtn" class="primary">➕ Folder Add</button>
+    </div>
+    <ul id="folderList" class="folders"></ul>
+    <p id="noFolder" class="muted">Ekono folder add koroni. HDD-r game / software / project folder add koro.</p>
+  </section>
+  <section class="panel">
+    <h2>Settings</h2>
+    <div class="grid">
+      <label>Profile
+        <select id="profile">
+          <option value="balanced">Balanced</option>
+          <option value="game">Game</option>
+          <option value="study">Study</option>
+          <option value="office">Office</option>
+        </select>
+      </label>
+      <label>Cache size: <b id="cacheGbVal">2.0 GB</b>
+        <input type="range" id="cacheGb" min="0.5" max="16" step="0.5" value="2">
+      </label>
+      <label>Max file (MB)
+        <input type="number" id="maxFileMb" min="16" max="8192" step="64" value="512">
+      </label>
+      <label>Refresh (minute)
+        <input type="number" id="refreshMin" min="2" max="120" value="10">
+      </label>
+      <label class="check"><input type="checkbox" id="autoCache" checked> App khulle auto-cache</label>
+      <label class="check"><input type="checkbox" id="autostart"> Windows-er sathe start</label>
+    </div>
+  </section>
+  <section class="actions">
+    <button id="startBtn" class="primary big">▶ Start Cache</button>
+    <button id="stopBtn" class="big" disabled>⏹ Stop</button>
+    <button id="clearBtn" class="big">Clear Cache</button>
+  </section>
+  <section class="panel">
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+  <p class="note">Note: Eta file-level RAM cache. PrimoCache-er moto driver-level block cache na — select kora folder-er file RAM-e warm thakbe, tai porer bar druto khulbe.</p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

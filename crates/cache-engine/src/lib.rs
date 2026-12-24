@@ -1,0 +1,435 @@
+//! TurboRAM Cache engine.
+//!
+//! File-level RAM cache: learns which files are used often, selects the
+//! most valuable ones that fit the cache budget, and reads them so Windows
+//! keeps them in its standby (RAM) cache for fast subsequent opens.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+/// User-tunable cache configuration.
+#[derive(Debug, Clone)]
+pub struct CacheConfig {
+    /// Maximum total bytes to keep warm.
+    pub limit_bytes: u64,
+    /// Files larger than this are skipped.
+    pub max_file_bytes: u64,
+    /// Lowercase extensions without dot, e.g. "tmp".
+    pub exclude_extensions: Vec<String>,
+    /// Lowercase substrings matched against the full path.
+    pub exclude_patterns: Vec<String>,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            limit_bytes: 2 * 1024 * 1024 * 1024,
+            max_file_bytes: 512 * 1024 * 1024,
+            exclude_extensions: vec![
+                "tmp".into(),
+                "temp".into(),
+                "log".into(),
+                "part".into(),
+                "crdownload".into(),
+            ],
+            exclude_patterns: vec![
+                "\\temp\\".into(),
+                "\\cache\\".into(),
+                "$recycle.bin".into(),
+                "system volume information".into(),
+            ],
+        }
+    }
+}
+
+/// A file considered for caching, with its computed value score.
+#[derive(Debug, Clone)]
+pub struct FileCandidate {
+    pub path: PathBuf,
+    pub size: u64,
+    pub last_access: Option<SystemTime>,
+    pub last_write: Option<SystemTime>,
+    pub access_count: u32,
+    pub score: f64,
+}
+
+/// Tracks how often files are used, with time decay, so frequently used
+/// files win cache space over merely recent ones.
+#[derive(Debug, Default, Clone)]
+pub struct UsageTracker {
+    entries: HashMap<PathBuf, UsageEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct UsageEntry {
+    count: u32,
+    last_seen: SystemTime,
+}
+
+impl UsageTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(&mut self, path: &Path) {
+        let entry = self
+            .entries
+            .entry(path.to_path_buf())
+            .or_insert(UsageEntry {
+                count: 0,
+                last_seen: SystemTime::now(),
+            });
+        entry.count = entry.count.saturating_add(1);
+        entry.last_seen = SystemTime::now();
+    }
+
+    pub fn count_for(&self, path: &Path) -> u32 {
+        self.entries.get(path).map(|e| e.count).unwrap_or(0)
+    }
+
+    /// Drop entries not seen for `max_age`, keeping the tracker small.
+    pub fn prune(&mut self, max_age: Duration) {
+        let now = SystemTime::now();
+        self.entries.retain(|_, e| {
+            now.duration_since(e.last_seen)
+                .map(|age| age <= max_age)
+                .unwrap_or(true)
+        });
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Score a file's cache value.
+///
+/// - Frequency matters most (log-scaled so one hot file cannot dominate).
+/// - Recency decays with a 7-day half-life.
+/// - Large files pay a mild size penalty: caching ten 10 MB files usually
+///   beats one 100 MB file.
+pub fn score_file(
+    access_count: u32,
+    last_access: Option<SystemTime>,
+    size: u64,
+    now: SystemTime,
+) -> f64 {
+    let frequency = (1.0 + access_count as f64).ln() * 10.0;
+
+    let recency = match last_access {
+        Some(t) => {
+            let age_days = now
+                .duration_since(t)
+                .map(|d| d.as_secs_f64() / 86_400.0)
+                .unwrap_or(0.0);
+            10.0 * 0.5_f64.powf(age_days / 7.0)
+        }
+        None => 1.0,
+    };
+
+    let size_mb = size as f64 / (1024.0 * 1024.0);
+    let size_penalty = (1.0 + size_mb).sqrt();
+
+    (frequency + recency) / size_penalty
+}
+
+/// True when the file should never be cached under this config.
+pub fn is_excluded(path: &Path, size: u64, config: &CacheConfig) -> bool {
+    if size == 0 || size > config.max_file_bytes {
+        return true;
+    }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let ext = ext.to_lowercase();
+        if config.exclude_extensions.iter().any(|x| *x == ext) {
+            return true;
+        }
+    }
+    let full = path.to_string_lossy().to_lowercase().replace('/', "\\");
+    config
+        .exclude_patterns
+        .iter()
+        .any(|p| full.contains(&p.to_lowercase()))
+}
+
+/// Recursively scan a folder for cacheable files.
+pub fn scan_folder(
+    root: &Path,
+    config: &CacheConfig,
+    tracker: &UsageTracker,
+) -> Vec<FileCandidate> {
+    let now = SystemTime::now();
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if meta.is_file() {
+                let size = meta.len();
+                if is_excluded(&path, size, config) {
+                    continue;
+                }
+                let last_access = meta.accessed().ok();
+                let last_write = meta.modified().ok();
+                let access_count = tracker.count_for(&path);
+                let score = score_file(access_count, last_access.or(last_write), size, now);
+                out.push(FileCandidate {
+                    path,
+                    size,
+                    last_access,
+                    last_write,
+                    access_count,
+                    score,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Pick the highest-value files that fit the cache budget (greedy by score).
+pub fn select_files(mut candidates: Vec<FileCandidate>, limit_bytes: u64) -> Vec<FileCandidate> {
+    candidates.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut picked = Vec::new();
+    let mut total: u64 = 0;
+    for candidate in candidates {
+        if total + candidate.size <= limit_bytes {
+            total += candidate.size;
+            picked.push(candidate);
+        }
+    }
+    picked
+}
+
+/// Shrink the configured cache when RAM is under pressure so other apps
+/// are not starved. Never exceeds 60% of free RAM or 50% of total RAM,
+/// and keeps a 256 MB floor when that much is safely available.
+pub fn adaptive_limit(configured: u64, total_ram: u64, free_ram: u64) -> u64 {
+    let by_free = (free_ram as f64 * 0.6) as u64;
+    let by_total = total_ram / 2;
+    let cap = by_free.min(by_total);
+    let floor = 256 * 1024 * 1024;
+    if cap < floor {
+        return cap.min(configured);
+    }
+    configured.min(cap).max(floor.min(configured))
+}
+
+/// Result of a warming pass.
+#[derive(Debug, Clone, Default)]
+pub struct WarmReport {
+    pub files_done: usize,
+    pub files_failed: usize,
+    pub bytes_read: u64,
+    pub elapsed: Duration,
+}
+
+impl WarmReport {
+    pub fn mb_per_sec(&self) -> f64 {
+        let secs = self.elapsed.as_secs_f64().max(0.001);
+        self.bytes_read as f64 / (1024.0 * 1024.0) / secs
+    }
+}
+
+/// Read files sequentially so the OS keeps them in its RAM cache.
+/// `progress(done, total)` is called after each file. Set `cancel` to stop.
+pub fn warm_files(
+    paths: &[PathBuf],
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(usize, usize),
+) -> WarmReport {
+    let start = Instant::now();
+    let mut report = WarmReport::default();
+    let mut buffer = vec![0u8; 1024 * 1024];
+
+    for (i, path) in paths.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match read_fully(path, &mut buffer, cancel) {
+            Ok(bytes) => {
+                report.files_done += 1;
+                report.bytes_read += bytes;
+            }
+            Err(_) => {
+                report.files_failed += 1;
+            }
+        }
+        progress(i + 1, paths.len());
+    }
+    report.elapsed = start.elapsed();
+    report
+}
+
+fn read_fully(path: &Path, buffer: &mut [u8], cancel: &AtomicBool) -> io::Result<u64> {
+    let mut file = File::open(path)?;
+    let mut total: u64 = 0;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let read = file.read(buffer)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+    }
+    Ok(total)
+}
+
+/// Time a full read of one file. Used for before/after benchmarks:
+/// first read comes from disk, a warm read comes from RAM.
+pub fn benchmark_read(path: &Path) -> io::Result<(u64, Duration)> {
+    let cancel = AtomicBool::new(false);
+    let mut buffer = vec![0u8; 1024 * 1024];
+    let start = Instant::now();
+    let bytes = read_fully(path, &mut buffer, &cancel)?;
+    Ok((bytes, start.elapsed()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(name: &str, size: u64, score: f64) -> FileCandidate {
+        FileCandidate {
+            path: PathBuf::from(name),
+            size,
+            last_access: None,
+            last_write: None,
+            access_count: 0,
+            score,
+        }
+    }
+
+    #[test]
+    fn frequent_files_score_higher() {
+        let now = SystemTime::now();
+        let hot = score_file(50, Some(now), 10 * 1024 * 1024, now);
+        let cold = score_file(0, Some(now), 10 * 1024 * 1024, now);
+        assert!(hot > cold);
+    }
+
+    #[test]
+    fn recency_decays() {
+        let now = SystemTime::now();
+        let week_ago = now - Duration::from_secs(7 * 86_400);
+        let fresh = score_file(1, Some(now), 1024 * 1024, now);
+        let old = score_file(1, Some(week_ago), 1024 * 1024, now);
+        assert!(fresh > old);
+    }
+
+    #[test]
+    fn selection_respects_budget_and_score() {
+        let files = vec![
+            candidate("a.bin", 600, 1.0),
+            candidate("b.bin", 500, 9.0),
+            candidate("c.bin", 500, 8.0),
+            candidate("d.bin", 100, 0.5),
+        ];
+        let picked = select_files(files, 1000);
+        let names: Vec<_> = picked
+            .iter()
+            .map(|f| f.path.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["b.bin".to_string(), "c.bin".to_string()]);
+    }
+
+    #[test]
+    fn exclusions_work() {
+        let config = CacheConfig::default();
+        assert!(is_excluded(Path::new("C:\\games\\save.tmp"), 100, &config));
+        assert!(is_excluded(
+            Path::new("C:\\games\\huge.bin"),
+            config.max_file_bytes + 1,
+            &config
+        ));
+        assert!(is_excluded(
+            Path::new("C:\\$Recycle.Bin\\x.bin"),
+            100,
+            &config
+        ));
+        assert!(!is_excluded(
+            Path::new("C:\\games\\level1.dat"),
+            100,
+            &config
+        ));
+    }
+
+    #[test]
+    fn adaptive_limit_shrinks_under_pressure() {
+        let gb = 1024 * 1024 * 1024;
+        // Plenty free: configured limit stands.
+        assert_eq!(adaptive_limit(2 * gb, 16 * gb, 10 * gb), 2 * gb);
+        // Little free: capped at 60% of free.
+        let capped = adaptive_limit(4 * gb, 8 * gb, gb);
+        assert!(capped <= (gb as f64 * 0.6) as u64);
+        // Never more than half of total RAM.
+        assert!(adaptive_limit(32 * gb, 8 * gb, 8 * gb) <= 4 * gb);
+    }
+
+    #[test]
+    fn tracker_counts_and_prunes() {
+        let mut tracker = UsageTracker::new();
+        tracker.record(Path::new("a.bin"));
+        tracker.record(Path::new("a.bin"));
+        assert_eq!(tracker.count_for(Path::new("a.bin")), 2);
+        tracker.prune(Duration::from_secs(3600));
+        assert_eq!(tracker.len(), 1);
+    }
+
+    #[test]
+    fn warm_and_benchmark_real_file() {
+        let dir = std::env::temp_dir().join("turboram-engine-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.bin");
+        std::fs::write(&file, vec![7u8; 3 * 1024 * 1024]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let mut calls = 0;
+        let report = warm_files(&[file.clone()], &cancel, |_, _| calls += 1);
+        assert_eq!(report.files_done, 1);
+        assert_eq!(report.bytes_read, 3 * 1024 * 1024);
+        assert_eq!(calls, 1);
+        assert!(report.mb_per_sec() > 0.0);
+
+        let (bytes, _) = benchmark_read(&file).unwrap();
+        assert_eq!(bytes, 3 * 1024 * 1024);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_finds_cacheable_files() {
+        let dir = std::env::temp_dir().join("turboram-scan-test");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.dat"), vec![1u8; 100]).unwrap();
+        std::fs::write(dir.join("sub").join("b.dat"), vec![1u8; 100]).unwrap();
+        std::fs::write(dir.join("skip.tmp"), vec![1u8; 100]).unwrap();
+
+        let found = scan_folder(&dir, &CacheConfig::default(), &UsageTracker::new());
+        assert_eq!(found.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

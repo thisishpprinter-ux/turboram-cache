@@ -1,0 +1,5 @@
+target/
+src-tauri/target/
+crates/cache-engine/target/
+node_modules/
+*.log
