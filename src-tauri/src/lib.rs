@@ -226,6 +226,10 @@ fn warm_once(state: &AppState, is_refresh: bool) {
 
 #[tauri::command]
 fn start_cache(state: State<AppState>) {
+    start_cache_inner(&state);
+}
+
+fn start_cache_inner(state: &AppState) {
     {
         let mut inner = state.inner.lock().unwrap();
         if inner.settings.folders.is_empty() {
@@ -239,7 +243,7 @@ fn start_cache(state: State<AppState>) {
         log(&mut inner, "Cache start hocche...");
     }
     state.cancel.store(false, Ordering::Relaxed);
-    let state_clone = (*state).clone();
+    let state_clone = state.clone();
     std::thread::spawn(move || {
         warm_once(&state_clone, false);
         loop {
@@ -266,6 +270,10 @@ fn start_cache(state: State<AppState>) {
 
 #[tauri::command]
 fn stop_cache(state: State<AppState>) {
+    stop_cache_inner(&state);
+}
+
+fn stop_cache_inner(state: &AppState) {
     state.cancel.store(true, Ordering::Relaxed);
     let mut inner = state.inner.lock().unwrap();
     inner.status.running = false;
@@ -372,8 +380,11 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &start, &stop, &quit])?;
             let tray_state = setup_state.clone();
-            TrayIconBuilder::new()
-                .menu(&menu)
+            let mut tray = TrayIconBuilder::new().menu(&menu);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray
                 .tooltip("TurboRAM Cache")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => {
@@ -382,14 +393,8 @@ pub fn run() {
                             let _ = window.set_focus();
                         }
                     }
-                    "start" => {
-                        let state = State::from(&tray_state);
-                        start_cache(state);
-                    }
-                    "stop" => {
-                        let state = State::from(&tray_state);
-                        stop_cache(state);
-                    }
+                    "start" => start_cache_inner(&tray_state),
+                    "stop" => stop_cache_inner(&tray_state),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -401,8 +406,7 @@ pub fn run() {
                 inner.settings.auto_cache && !inner.settings.folders.is_empty()
             };
             if should_auto {
-                let state = State::from(&setup_state);
-                start_cache(state);
+                start_cache_inner(&setup_state);
             }
             Ok(())
         })

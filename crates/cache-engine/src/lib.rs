@@ -428,7 +428,11 @@ mod tests {
         std::fs::write(dir.join("sub").join("b.dat"), vec![1u8; 100]).unwrap();
         std::fs::write(dir.join("skip.tmp"), vec![1u8; 100]).unwrap();
 
-        let found = scan_folder(&dir, &CacheConfig::default(), &UsageTracker::new());
+        // The test dir lives under the OS temp folder, which the default
+        // exclude patterns would skip on Windows; clear them for this test.
+        let mut config = CacheConfig::default();
+        config.exclude_patterns.clear();
+        let found = scan_folder(&dir, &config, &UsageTracker::new());
         assert_eq!(found.len(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
