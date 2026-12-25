@@ -219,7 +219,7 @@ pub fn scan_folder_detailed(
             }
         }
     }
-    out
+    (out, skipped)
 }
 
 /// Pick the highest-value files that fit the cache budget (greedy by score).
