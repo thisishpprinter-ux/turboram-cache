@@ -4,7 +4,7 @@
 //! most valuable ones that fit the cache budget, and reads them so Windows
 //! keeps them in its standby (RAM) cache for fast subsequent opens.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -109,6 +109,31 @@ impl UsageTracker {
         self.entries.is_empty()
     }
 
+}
+
+
+/// PIDs that must never be trimmed: visible-window owners plus every
+/// descendant process (children, grandchildren, ...), so RAM Boost
+/// cannot trim a child process of an app the user can see.
+pub fn protected_pids(visible: &HashSet<u32>, parents: &HashMap<u32, u32>) -> HashSet<u32> {
+    let mut protected = visible.clone();
+    loop {
+        let mut grew = false;
+        for (pid, parent) in parents {
+            if protected.contains(parent) && !protected.contains(pid) {
+                protected.insert(*pid);
+                grew = true;
+            }
+        }
+        if !grew { break; }
+    }
+    protected
+}
+
+/// Keep only paths that are NOT under `root`. Used when a folder/drive
+/// is switched off or removed, including pins made during loading.
+pub fn retain_outside_root(paths: Vec<PathBuf>, root: &Path) -> Vec<PathBuf> {
+    paths.into_iter().filter(|p| !p.starts_with(root)).collect()
 }
 
 /// Score a file's cache value.
@@ -666,6 +691,28 @@ mod tests {
         assert!(skipped.iter().any(|f| f.reason.contains("too large")));
         assert!(skipped.iter().any(|f| f.reason.contains("excluded")));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn boost_protects_whole_process_tree() {
+        let visible: HashSet<u32> = [100].into_iter().collect();
+        let parents: HashMap<u32, u32> =
+            [(101, 100), (102, 101), (200, 1)].into_iter().collect();
+        let protected = protected_pids(&visible, &parents);
+        assert!(protected.contains(&100));
+        assert!(protected.contains(&101)); // child of visible app
+        assert!(protected.contains(&102)); // grandchild
+        assert!(!protected.contains(&200));
+    }
+
+    #[test]
+    fn folder_off_drops_its_paths_only() {
+        let paths = vec![
+            PathBuf::from("H:\\Games\\a.bin"),
+            PathBuf::from("H:\\Docs\\b.bin"),
+        ];
+        let kept = retain_outside_root(paths, Path::new("H:\\Games"));
+        assert_eq!(kept, vec![PathBuf::from("H:\\Docs\\b.bin")]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use cache_engine::{
     benchmark_read, effective_available, is_dangerous_folder, pressure_cooldown_elapsed,
-    profile_preset, safe_budget, scan_folder_detailed, select_with_skipped, warm_files,
-    CacheConfig, Generation, UsageTracker,
+    profile_preset, protected_pids, safe_budget, scan_folder_detailed, select_with_skipped,
+    warm_files, CacheConfig, Generation, UsageTracker,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -24,8 +24,6 @@ pub struct Settings {
     pub profile: String,
     /// Folders switched off (kept in the list, not cached).
     pub disabled_folders: Vec<String>,
-    /// Optional .exe per folder: load when it starts.
-    pub folder_exes: std::collections::HashMap<String, String>,
     /// Glass effect intensity, 0-100.
     pub glass_intensity: u32,
 }
@@ -40,7 +38,6 @@ impl Default for Settings {
             auto_cache: true,
             profile: "balanced".into(),
             disabled_folders: Vec::new(),
-            folder_exes: std::collections::HashMap::new(),
             glass_intensity: 50,
         }
     }
@@ -130,6 +127,7 @@ struct AppState {
     last_pressure_release: Arc<Mutex<Option<std::time::Instant>>>,
     wake_tx: Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>,
     disk_prev: Arc<Mutex<Option<(u64, u64, std::time::Instant)>>>,
+    pdh: Arc<Mutex<Option<PdhDisk>>>,
 }
 
 fn wake_worker(state: &AppState) {
@@ -307,21 +305,6 @@ fn set_folder_enabled(state: State<AppState>, path: String, enabled: bool) -> Se
 }
 
 #[tauri::command]
-fn set_folder_exe(state: State<AppState>, path: String, exe: String) -> Settings {
-    let settings = {
-        let mut inner = state.inner.lock().unwrap();
-        if exe.is_empty() {
-            inner.settings.folder_exes.remove(&path);
-        } else {
-            inner.settings.folder_exes.insert(path, exe);
-        }
-        inner.settings.clone()
-    };
-    save_settings_file(&state, &settings);
-    settings
-}
-
-#[tauri::command]
 fn remove_folder(state: State<AppState>, path: String) -> Settings {
     // No generation bump: removing one folder cancels only that folder.
     // The loading loop skips files whose folder is no longer enabled.
@@ -335,7 +318,6 @@ fn remove_folder(state: State<AppState>, path: String) -> Settings {
             .settings
             .disabled_folders
             .retain(|f| !f.eq_ignore_ascii_case(&path));
-        inner.settings.folder_exes.remove(&path);
         // Free this folder's RAM at once.
         let root = PathBuf::from(&path);
         inner.pinned.retain(|p| !p.path.starts_with(&root));
@@ -582,6 +564,13 @@ fn warm_once(state: &AppState, is_refresh: bool) {
                 .iter()
                 .any(|f| file.path.starts_with(Path::new(f)));
             if !still_enabled {
+                // Folder switched off/removed during loading: also drop
+                // pins already made for it in this pass.
+                let still_on = enabled_folders(&inner.settings);
+                drop(inner);
+                pinned.retain(|pin| {
+                    still_on.iter().any(|f| pin.path.starts_with(Path::new(f)))
+                });
                 continue;
             }
         }
@@ -600,9 +589,7 @@ fn warm_once(state: &AppState, is_refresh: bool) {
     };
     let elapsed = started.elapsed().as_secs_f64().max(0.001);
 
-    let pinned_bytes: u64 = pinned.iter().map(|p| p.size).sum();
-    let locked_bytes: u64 = pinned.iter().filter(|p| p.locked).map(|p| p.size).sum();
-    let pin_mode = if locked_bytes > 0 && fallback_paths.is_empty() {
+    let pin_mode = if pinned.iter().any(|p| p.locked) && fallback_paths.is_empty() {
         "pinned+locked"
     } else if !pinned.is_empty() {
         "pinned (lock limit reached for some files)"
@@ -623,6 +610,15 @@ fn warm_once(state: &AppState, is_refresh: bool) {
         );
         return;
     }
+    // Final guard: a folder switched off or removed while loading must
+    // not keep pins made earlier in this pass.
+    {
+        let inner = state.inner.lock().unwrap();
+        let still_on = enabled_folders(&inner.settings);
+        pinned.retain(|pin| still_on.iter().any(|f| pin.path.starts_with(Path::new(f))));
+    }
+    let pinned_bytes: u64 = pinned.iter().map(|p| p.size).sum();
+    let locked_bytes: u64 = pinned.iter().filter(|p| p.locked).map(|p| p.size).sum();
     {
         let mut inner = state.inner.lock().unwrap();
         inner.status.busy = false;
@@ -1047,7 +1043,6 @@ async fn check_update() -> Result<UpdateInfo, String> {
 struct FolderStat {
     path: String,
     enabled: bool,
-    exe: String,
     size_bytes: u64,
     in_ram_bytes: u64,
     files_in_ram: usize,
@@ -1075,7 +1070,7 @@ fn folder_size(root: &Path) -> u64 {
 
 #[tauri::command]
 async fn folder_stats(state: State<'_, AppState>) -> Result<Vec<FolderStat>, String> {
-    let (folders, pinned, running, disabled, exes) = {
+    let (folders, pinned, running, disabled) = {
         let inner = state.inner.lock().unwrap();
         (
             inner.settings.folders.clone(),
@@ -1086,7 +1081,6 @@ async fn folder_stats(state: State<'_, AppState>) -> Result<Vec<FolderStat>, Str
                 .collect::<Vec<_>>(),
             inner.status.running,
             inner.settings.disabled_folders.clone(),
-            inner.settings.folder_exes.clone(),
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -1102,7 +1096,6 @@ async fn folder_stats(state: State<'_, AppState>) -> Result<Vec<FolderStat>, Str
                 FolderStat {
                     path: folder.clone(),
                     enabled: !disabled.iter().any(|d| d.eq_ignore_ascii_case(folder)),
-                    exe: exes.get(folder).cloned().unwrap_or_default(),
                     size_bytes: folder_size(&root),
                     in_ram_bytes: in_ram.iter().sum(),
                     files_in_ram: in_ram.len(),
@@ -1133,42 +1126,127 @@ struct Metrics {
     disk_active_percent: Option<f64>,
 }
 
-/// Live metrics for the dashboard graphs. Disk active % needs PDH
-/// counters; until verified it reports None ("Not available").
-#[tauri::command]
-fn get_metrics(state: State<AppState>) -> Metrics {
-    let mut sys = System::new();
-    sys.refresh_cpu_usage();
-    std::thread::sleep(Duration::from_millis(200));
-    sys.refresh_cpu_usage();
-    sys.refresh_memory();
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let read: u64 = disks.iter().map(|d| d.usage().total_read_bytes).sum();
-    let written: u64 = disks.iter().map(|d| d.usage().total_written_bytes).sum();
-    let now = std::time::Instant::now();
-    let (disk_read_mb_s, disk_write_mb_s) = {
-        let mut prev = state.disk_prev.lock().unwrap();
-        let result = match *prev {
-            Some((pr, pw, pt)) => {
-                let secs = now.duration_since(pt).as_secs_f64().max(0.001);
-                (
-                    Some(read.saturating_sub(pr) as f64 / secs / 1048576.0),
-                    Some(written.saturating_sub(pw) as f64 / secs / 1048576.0),
-                )
+/// PDH query for \PhysicalDisk(_Total)\% Disk Time (English counter
+/// name, so it works on any Windows language). Handles are plain
+/// integers; the query is only touched under its Mutex.
+struct PdhDisk {
+    query: isize,
+    counter: isize,
+}
+unsafe impl Send for PdhDisk {}
+
+impl PdhDisk {
+    fn open() -> Option<Self> {
+        #[cfg(windows)]
+        unsafe {
+            use windows::core::PCWSTR;
+            use windows::Win32::System::Performance::{
+                PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW,
+                PDH_HCOUNTER, PDH_HQUERY,
+            };
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+                return None;
             }
-            None => (None, None),
-        };
-        *prev = Some((read, written, now));
-        result
-    };
-    Metrics {
-        cpu_percent: sys.global_cpu_usage(),
-        ram_used: sys.used_memory(),
-        ram_total: sys.total_memory(),
-        disk_read_mb_s,
-        disk_write_mb_s,
-        disk_active_percent: None,
+            let path: Vec<u16> = "\\PhysicalDisk(_Total)\\% Disk Time"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut counter = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            // First collect primes the rate counter.
+            let _ = PdhCollectQueryData(query);
+            Some(Self {
+                query: query.0 as isize,
+                counter: counter.0 as isize,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     }
+
+    fn sample(&self) -> Option<f64> {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Performance::{
+                PdhCollectQueryData, PdhGetFormattedCounterValue, PDH_FMT_COUNTERVALUE,
+                PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+            };
+            let query = PDH_HQUERY(self.query as *mut std::ffi::c_void);
+            if PdhCollectQueryData(query) != 0 {
+                return None;
+            }
+            let mut value = PDH_FMT_COUNTERVALUE::default();
+            let counter = PDH_HCOUNTER(self.counter as *mut std::ffi::c_void);
+            if PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, None, &mut value) != 0 {
+                return None;
+            }
+            if value.CStatus != 0 {
+                return None;
+            }
+            Some(value.Anonymous.doubleValue.clamp(0.0, 100.0))
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+}
+
+/// Live metrics for the dashboard graphs. Async + spawn_blocking so the
+/// 200 ms CPU sample never blocks the UI thread. Disk active % comes
+/// from PDH; None means "Not available" on this PC.
+#[tauri::command]
+async fn get_metrics(state: State<'_, AppState>) -> Result<Metrics, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sys = System::new();
+        sys.refresh_cpu_usage();
+        std::thread::sleep(Duration::from_millis(200));
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let read: u64 = disks.iter().map(|d| d.usage().total_read_bytes).sum();
+        let written: u64 = disks.iter().map(|d| d.usage().total_written_bytes).sum();
+        let now = std::time::Instant::now();
+        let (disk_read_mb_s, disk_write_mb_s) = {
+            let mut prev = state.disk_prev.lock().unwrap();
+            let result = match *prev {
+                Some((pr, pw, pt)) => {
+                    let secs = now.duration_since(pt).as_secs_f64().max(0.001);
+                    (
+                        Some(read.saturating_sub(pr) as f64 / secs / 1048576.0),
+                        Some(written.saturating_sub(pw) as f64 / secs / 1048576.0),
+                    )
+                }
+                None => (None, None),
+            };
+            *prev = Some((read, written, now));
+            result
+        };
+        let disk_active_percent = {
+            let mut pdh = state.pdh.lock().unwrap();
+            if pdh.is_none() {
+                *pdh = PdhDisk::open();
+            }
+            pdh.as_ref().and_then(|p| p.sample())
+        };
+        Metrics {
+            cpu_percent: sys.global_cpu_usage(),
+            ram_used: sys.used_memory(),
+            ram_total: sys.total_memory(),
+            disk_read_mb_s,
+            disk_write_mb_s,
+            disk_active_percent,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -1217,31 +1295,27 @@ fn visible_window_pids() -> std::collections::HashSet<u32> {
 
 /// Manual RAM Boost: trim working sets of background apps only.
 /// Skips system processes, this app, apps with a visible window, and
-/// the auto-cache apps chosen per folder. Reports measured RAM.
+/// every child process of those apps. Reports measured RAM.
 #[tauri::command]
 async fn ram_boost(state: State<'_, AppState>) -> Result<BoostResult, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (_, available_before, _) = ram_info();
-        let auto_apps: Vec<String> = state
-            .inner
-            .lock()
-            .unwrap()
-            .settings
-            .folder_exes
-            .values()
-            .filter_map(|exe| {
-                Path::new(exe)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-            })
-            .collect();
         #[cfg(windows)]
         let visible = visible_window_pids();
         #[cfg(not(windows))]
         let visible = std::collections::HashSet::<u32>::new();
         let mut sys = System::new();
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        // Protect visible apps AND all their child processes.
+        let parents: std::collections::HashMap<u32, u32> = sys
+            .processes()
+            .iter()
+            .filter_map(|(pid, process)| {
+                process.parent().map(|parent| (pid.as_u32(), parent.as_u32()))
+            })
+            .collect();
+        let visible = protected_pids(&visible, &parents);
         let own_pid = std::process::id();
         let mut trimmed = 0usize;
         for (pid, process) in sys.processes() {
@@ -1249,7 +1323,6 @@ async fn ram_boost(state: State<'_, AppState>) -> Result<BoostResult, String> {
             if pid.as_u32() == own_pid
                 || visible.contains(&pid.as_u32())
                 || SYSTEM_PROCESSES.contains(&name.as_str())
-                || auto_apps.contains(&name)
                 || process.memory() < 20 * 1024 * 1024
             {
                 continue;
@@ -1368,81 +1441,8 @@ fn copy_report(state: State<AppState>) -> String {
 /// Memory-pressure protection: release pins quickly when RAM is tight,
 /// then wait (cooldown) before pinning again.
 fn monitor_loop(state: AppState) {
-    let mut exe_running: std::collections::HashMap<String, bool> =
-        std::collections::HashMap::new();
-    let mut exe_stopped_at: std::collections::HashMap<String, std::time::Instant> =
-        std::collections::HashMap::new();
     loop {
         std::thread::sleep(Duration::from_secs(5));
-        // Per-folder .exe watch: load when the app starts, release
-        // 60 seconds after it exits.
-        {
-            let exes = state
-                .inner
-                .lock()
-                .unwrap()
-                .settings
-                .folder_exes
-                .clone();
-            if !exes.is_empty() {
-                let mut sys = System::new();
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                let running_names: std::collections::HashSet<String> = sys
-                    .processes()
-                    .values()
-                    .map(|p| p.name().to_string_lossy().to_lowercase())
-                    .collect();
-                for (folder, exe) in &exes {
-                    let name = Path::new(exe)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-                    let running = running_names.contains(&name);
-                    let was = exe_running.get(folder).copied().unwrap_or(false);
-                    if running && !was {
-                        exe_stopped_at.remove(folder);
-                        let mut inner = state.inner.lock().unwrap();
-                        if !inner.status.running {
-                            inner.status.running = true;
-                            log(
-                                &mut inner,
-                                format!("{name} started, loading its folder into RAM."),
-                            );
-                            drop(inner);
-                            setup_watcher(&state);
-                            wake_worker(&state);
-                        }
-                    } else if !running && was {
-                        exe_stopped_at
-                            .insert(folder.clone(), std::time::Instant::now());
-                    }
-                    if !running {
-                        if let Some(stopped) = exe_stopped_at.get(folder) {
-                            if stopped.elapsed() >= Duration::from_secs(60) {
-                                exe_stopped_at.remove(folder);
-                                let root = PathBuf::from(folder);
-                                let mut inner = state.inner.lock().unwrap();
-                                inner.pinned.retain(|p| !p.path.starts_with(&root));
-                                inner.status.pinned_files = inner.pinned.len();
-                                inner.status.pinned_bytes =
-                                    inner.pinned.iter().map(|p| p.size).sum();
-                                inner.status.locked_bytes = inner
-                                    .pinned
-                                    .iter()
-                                    .filter(|p| p.locked)
-                                    .map(|p| p.size)
-                                    .sum();
-                                log(
-                                    &mut inner,
-                                    format!("{name} closed, folder released from RAM."),
-                                );
-                            }
-                        }
-                    }
-                    exe_running.insert(folder.clone(), running);
-                }
-            }
-        }
         let (total_ram, available_ram, _) = ram_info();
         let reserve = ((total_ram as f64 * 0.10) as u64).max(512 * 1024 * 1024);
         if available_ram < reserve {
@@ -1479,6 +1479,7 @@ pub fn run() {
         last_pressure_release: Arc::new(Mutex::new(None)),
         wake_tx: Arc::new(Mutex::new(None)),
         disk_prev: Arc::new(Mutex::new(None)),
+        pdh: Arc::new(Mutex::new(None)),
     };
     let setup_state = state.clone();
 
@@ -1511,7 +1512,6 @@ pub fn run() {
             check_update,
             folder_stats,
             set_folder_enabled,
-            set_folder_exe,
             get_metrics,
             ram_boost,
             copy_report
@@ -1563,16 +1563,25 @@ pub fn run() {
                             if panel.is_visible().unwrap_or(false) {
                                 let _ = panel.hide();
                             } else {
-                                if let Ok(monitor) = panel.primary_monitor() {
-                                    if let Some(monitor) = monitor {
-                                        let size = monitor.size();
-                                        let _ = panel.set_position(
-                                            tauri::PhysicalPosition::new(
-                                                size.width.saturating_sub(320),
-                                                size.height.saturating_sub(400),
-                                            ),
-                                        );
-                                    }
+                                if let Ok(Some(monitor)) = panel.primary_monitor() {
+                                    let scale = monitor.scale_factor();
+                                    let area = monitor.work_area();
+                                    let panel_size = panel
+                                        .outer_size()
+                                        .unwrap_or(tauri::PhysicalSize::new(
+                                            (300.0 * scale) as u32,
+                                            (340.0 * scale) as u32,
+                                        ));
+                                    let margin = (12.0 * scale) as i32;
+                                    let x = area.position.x + area.size.width as i32
+                                        - panel_size.width as i32
+                                        - margin;
+                                    let y = area.position.y + area.size.height as i32
+                                        - panel_size.height as i32
+                                        - margin;
+                                    let _ = panel.set_position(
+                                        tauri::PhysicalPosition::new(x.max(0), y.max(0)),
+                                    );
                                 }
                                 let _ = panel.show();
                                 let _ = panel.set_focus();
@@ -1608,9 +1617,16 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                // Tray panel hides when it loses focus.
+                WindowEvent::Focused(false) if window.label() == "tray" => {
+                    let _ = window.hide();
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

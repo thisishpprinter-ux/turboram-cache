@@ -40,13 +40,9 @@
       "icons/icon.ico"
     ],
     "targets": [
-      "msi",
-      "nsis"
+      "msi"
     ],
     "windows": {
-      "nsis": {
-        "installMode": "currentUser"
-      },
       "wix": {
         "language": "en-US"
       }

@@ -57,7 +57,7 @@
           <div><span>Disk read <b id="diskReadVal">—</b></span><canvas id="diskReadGraph" width="180" height="48"></canvas></div>
           <div><span>Disk write <b id="diskWriteVal">—</b></span><canvas id="diskWriteGraph" width="180" height="48"></canvas></div>
         </div>
-        <p class="muted">Disk active %: Not available</p>
+        <p class="muted">Disk active: <b id="diskActiveVal">—</b></p>
       </div>
       <div class="panel">
         <strong>System RAM</strong>
@@ -73,7 +73,7 @@
       </div>
       <div class="panel table-wrap">
         <table>
-          <thead><tr><th>On</th><th>Path</th><th>Size</th><th>In RAM</th><th>Status</th><th>App (.exe)</th><th></th></tr></thead>
+          <thead><tr><th>On</th><th>Path</th><th>Size</th><th>In RAM</th><th>Status</th><th></th></tr></thead>
           <tbody id="folderRows"></tbody>
         </table>
         <div id="emptyFolders" class="empty">

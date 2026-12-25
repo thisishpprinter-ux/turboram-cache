@@ -87,32 +87,6 @@ async function refreshFolders() {
         if (i === 0) td.className = "path";
         tr.appendChild(td);
       });
-      const tdExe = document.createElement("td");
-      const exeBtn = document.createElement("button");
-      exeBtn.textContent = row.exe ? row.exe.split("\\").pop() : "Choose .exe";
-      exeBtn.title = row.exe || "Load this folder when an app starts";
-      exeBtn.onclick = async () => {
-        if (row.exe) {
-          const clear = await window.__TAURI__.dialog.confirm(
-            "Remove the linked app for this folder?",
-            { title: "TurboRAM Cache", kind: "info" });
-          if (clear) {
-            settings = await invoke("set_folder_exe", { path: row.path, exe: "" });
-            refreshFolders();
-          }
-          return;
-        }
-        const selected = await window.__TAURI__.dialog.open({
-          multiple: false,
-          filters: [{ name: "App", extensions: ["exe"] }],
-        });
-        if (selected) {
-          settings = await invoke("set_folder_exe", { path: row.path, exe: selected });
-          refreshFolders();
-        }
-      };
-      tdExe.appendChild(exeBtn);
-      tr.appendChild(tdExe);
       const td = document.createElement("td");
       const btn = document.createElement("button");
       btn.textContent = "Remove";
@@ -360,6 +334,8 @@ async function refreshMetrics() {
       ? "Not available" : m.disk_read_mb_s.toFixed(1) + " MB/s";
     $("diskWriteVal").textContent = m.disk_write_mb_s == null
       ? "Not available" : m.disk_write_mb_s.toFixed(1) + " MB/s";
+    $("diskActiveVal").textContent = m.disk_active_percent == null
+      ? "Not available" : Math.round(m.disk_active_percent) + "%";
     drawGraph("cpuGraph", history.cpu, 100);
     drawGraph("ramGraph", history.ram, 100);
     drawGraph("diskReadGraph", history.read, Math.max(10, ...history.read));
