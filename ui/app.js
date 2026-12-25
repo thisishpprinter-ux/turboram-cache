@@ -379,11 +379,11 @@ async function refreshMetrics() {
   $("diskWriteVal").textContent = write.toFixed(1) + " MB/s";
   $("diskActiveVal").textContent = active == null
     ? "Not available" : Math.round(active) + "%";
-  draw("cpuGraph", series.cpu, 100, "#2ee66b");
-  draw("ramGraph", series.ram, 100, "#14d8c4");
-  draw("diskReadGraph", series.read, Math.max(10, ...series.read), "#ffb020");
-  draw("diskWriteGraph", series.write, Math.max(10, ...series.write), "#ff8a3d");
-  draw("diskActiveGraph", series.active, 100, "#7ee787");
+  draw("cpuGraph", series.cpu, 100, "#f2c14e");
+  draw("ramGraph", series.ram, 100, "#e8763d");
+  draw("diskReadGraph", series.read, Math.max(10, ...series.read), "#e8a33d");
+  draw("diskWriteGraph", series.write, Math.max(10, ...series.write), "#c94f2e");
+  draw("diskActiveGraph", series.active, 100, "#ffd98a");
 }
 
 (async function init() {

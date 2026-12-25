@@ -46,8 +46,9 @@ Windows 11 style interface.
 - **Tray panel** — RAM, pinned size, ON/OFF, Pause, RAM Boost, Open.
 - **Honest speed test** — unbuffered disk read vs RAM read, measured.
 - **MSI installer only** — one `.msi`, built by GitHub Actions.
-- **Logo** — the owner's chosen mark: a RAM stick, a speedometer and
-  an upward arrow. You see the speed before you read a word.
+- **Logo** — the owner's chosen mark: a hard drive with a golden lightning
+  bolt on deep red/orange. The app theme follows it in deeper,
+  eye-friendly burgundy and gold shades.
 - **Liquid glass UI (v0.7.1)** — frosted translucent panels over an
   aurora background, specular edges, springy hover, and a slider for
   glass intensity. Smart and Manual now look and behave differently:
