@@ -89,6 +89,8 @@ pub struct Status {
     pub index_files: usize,
     pub most_used: Vec<MostUsed>,
     pub suggested_gb: f64,
+    pub learned_files: usize,
+    pub total_opens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -256,6 +258,8 @@ fn get_status(state: State<AppState>) -> Status {
     inner.status.cached_ram = cached_ram_info();
     inner.status.suggested_gb = suggested_cache_bytes(total) as f64 / 1073741824.0;
     inner.status.mode = inner.settings.mode.clone();
+    inner.status.learned_files = inner.usage.len();
+    inner.status.total_opens = inner.usage.values().map(|u| u.opens as u64).sum();
     inner.status.is_admin = is_admin();
     if inner.status.learning_status.is_empty() {
         inner.status.learning_status = learning_status_text(&inner.settings);
@@ -723,6 +727,14 @@ fn set_mode(state: State<AppState>, mode: String) -> Settings {
         inner.settings.clone()
     };
     save_settings_file(&state, &settings);
+    let should_auto = settings.mode != "manual" && settings.auto_cache
+        && (!settings.drives.is_empty() || !settings.folders.is_empty());
+    if should_auto {
+        let running = state.inner.lock().unwrap().status.running;
+        if !running {
+            start_cache_inner(&state, true);
+        }
+    }
     settings
 }
 
@@ -2073,6 +2085,7 @@ async fn folder_stats(state: State<'_, AppState>) -> Result<Vec<FolderStat>, Str
 #[derive(Serialize)]
 struct Metrics {
     cpu_percent: f32,
+    ram_percent: f32,
     ram_used: u64,
     ram_total: u64,
     disk_read_mb_s: Option<f64>,
@@ -2186,6 +2199,7 @@ async fn get_metrics(state: State<'_, AppState>) -> Result<Metrics, String> {
         };
         Metrics {
             cpu_percent: sys.global_cpu_usage(),
+            ram_percent: if sys.total_memory() > 0 { sys.used_memory() as f32 / sys.total_memory() as f32 * 100.0 } else { 0.0 },
             ram_used: sys.used_memory(),
             ram_total: sys.total_memory(),
             disk_read_mb_s,
