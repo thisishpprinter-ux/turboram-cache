@@ -1,4 +1,4 @@
-# Testing TurboRAM Cache v0.7.0 (simple steps)
+# Testing TurboRAM Cache v0.7.1 (simple steps)
 
 Do these clicks. Check the result each time.
 These tests run on your Windows PC. The maker cannot run Windows,
@@ -21,7 +21,16 @@ so your test is the real test.
    Turn it On again. It loads again.
 7. Click "Release all". Pinned size goes to 0.
    Now you can update apps whose files were in RAM.
-8. Switch Smart to Manual and back. The status line explains the mode.
+8. Switch Smart to Manual and back. The whole Home view must change:
+   Smart shows learning chips and Smart insights; Manual shows a RAM
+   slider and Start/Stop buttons. The switch thumb slides and changes
+   colour (green = Smart, amber = Manual).
+8b. Open Monitor. CPU %, RAM %, disk read, disk write and disk
+   active % must all show real numbers (no "NaN"), and all five
+   graphs must move. Move the Liquid glass slider in Settings to
+   0 and to 100 — panels go flat, then frosted and shiny.
+8c. In Settings, read About & Help. Click Website and GitHub —
+   both must open in your browser.
 9. In Settings, move the RAM slider. The suggested value is shown.
    Add `.mkv` to "Never cache" and a folder to "Always keep".
    Turn cache OFF and ON. Never-cache files must not be in RAM.

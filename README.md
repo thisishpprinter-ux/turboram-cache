@@ -9,7 +9,7 @@ Windows 11 style interface.
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-## Features (v0.7.0)
+## Features (v0.7.1)
 
 - **Smart Drive** — add a whole HDD (for example H:). The app indexes
   file names and sizes only (it never reads the whole drive), learns
@@ -28,8 +28,8 @@ Windows 11 style interface.
   elevates itself. At boot, learning needs admin again.
 - **Always keep / Never cache** — files, folders, or types like
   `.pdf` / `.mkv`. Never-cache always wins.
-- **Why is this in RAM?** — Monitor lists most-used files with the
-  reason: always-keep, opened N times, or manual choice.
+- **Most used** — Monitor lists files with the reason each is in RAM:
+  always-keep, opened N times, or manual choice.
 - **Pause** — releases RAM and file handles at once; Resume reloads.
   **Release all** before updating an app whose files are in RAM.
 - **Pinned RAM cache** — files are memory-mapped read-only, faulted
@@ -46,8 +46,15 @@ Windows 11 style interface.
 - **Tray panel** — RAM, pinned size, ON/OFF, Pause, RAM Boost, Open.
 - **Honest speed test** — unbuffered disk read vs RAM read, measured.
 - **MSI installer only** — one `.msi`, built by GitHub Actions.
-- **New v0.7.0 logo** — a digital memory chip with a lightning bolt
-  at its centre, simple and readable even at 16 px.
+- **Logo** — the owner's chosen mark: a RAM stick, a speedometer and
+  an upward arrow. You see the speed before you read a word.
+- **Liquid glass UI (v0.7.1)** — frosted translucent panels over an
+  aurora background, specular edges, springy hover, and a slider for
+  glass intensity. Smart and Manual now look and behave differently:
+  Smart shows learning chips and Smart insights (files learned, opens
+  remembered); Manual shows a RAM slider and explicit Start/Stop.
+  Monitor graphs (CPU, RAM, disk read/write, disk active %) are back
+  and fixed. Settings gained an About & Help section.
 
 ## 📥 Download
 
