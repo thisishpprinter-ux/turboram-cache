@@ -10,6 +10,7 @@
     "opener:default"
   ],
   "windows": [
-    "main"
+    "main",
+    "tray"
   ]
 }

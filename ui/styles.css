@@ -106,3 +106,28 @@ pre {
   .side-note { display: none; }
   main { padding: 16px; }
 }
+
+.graphs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.graphs span { color: var(--muted); display: block; margin-bottom: 4px; }
+.graphs b { color: var(--text); }
+.graphs canvas { width: 100%; height: 48px; background: #1a1a1a; border: 1px solid var(--border); border-radius: var(--radius); }
+@media (max-width: 760px) { .graphs { grid-template-columns: repeat(2, 1fr); } }
+/* Glass shine + ripple (intensity from Settings) */
+button, .nav { position: relative; overflow: hidden; }
+button::after, .nav::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255,255,255, calc(var(--glass, .5) * .28)), transparent 70%);
+  opacity: 0; transition: opacity .2s;
+}
+button:hover::after, .nav:hover::after { opacity: 1; }
+.ripple {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: rgba(255,255,255, calc(var(--glass, .5) * .45));
+  transform: scale(0); animation: ripple .45s ease-out forwards;
+}
+@keyframes ripple { to { transform: scale(2.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  button::after, .nav::after { display: none; }
+  .ripple { display: none; }
+}

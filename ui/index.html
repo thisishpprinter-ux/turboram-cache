@@ -11,7 +11,7 @@
   <aside class="sidebar">
     <div class="brand">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z"/></svg>
-      <div><strong>TurboRAM Cache</strong><span>v0.5.0</span></div>
+      <div><strong>TurboRAM Cache</strong><span>v0.6.0</span></div>
     </div>
     <nav aria-label="Main">
       <button class="nav active" data-page="dashboard">
@@ -43,10 +43,21 @@
         <div class="progress" role="progressbar" aria-label="Loading progress"><div id="progressBar"></div></div>
         <div class="row gap">
           <button id="releaseBtn">Release all</button>
+          <button id="boostBtn">RAM Boost</button>
           <button id="benchBtn">Speed test</button>
           <span id="benchText" class="muted">Disk read vs RAM read</span>
         </div>
         <p class="muted">Release all before updating a game or app whose files are in RAM.</p>
+      </div>
+      <div class="panel">
+        <strong>Live monitor</strong>
+        <div class="graphs">
+          <div><span>CPU <b id="cpuVal">—</b></span><canvas id="cpuGraph" width="180" height="48"></canvas></div>
+          <div><span>RAM <b id="ramVal">—</b></span><canvas id="ramGraph" width="180" height="48"></canvas></div>
+          <div><span>Disk read <b id="diskReadVal">—</b></span><canvas id="diskReadGraph" width="180" height="48"></canvas></div>
+          <div><span>Disk write <b id="diskWriteVal">—</b></span><canvas id="diskWriteGraph" width="180" height="48"></canvas></div>
+        </div>
+        <p class="muted">Disk active %: Not available</p>
       </div>
       <div class="panel">
         <strong>System RAM</strong>
@@ -62,7 +73,7 @@
       </div>
       <div class="panel table-wrap">
         <table>
-          <thead><tr><th>Path</th><th>Size</th><th>In RAM</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>On</th><th>Path</th><th>Size</th><th>In RAM</th><th>Status</th><th>App (.exe)</th><th></th></tr></thead>
           <tbody id="folderRows"></tbody>
         </table>
         <div id="emptyFolders" class="empty">
@@ -96,6 +107,14 @@
         </label>
         <label class="check"><input type="checkbox" id="autoCache"> Cache on launch</label>
         <label class="check"><input type="checkbox" id="autostart"> Start with Windows</label>
+        <label>Glass effect: <strong id="glassVal">50%</strong>
+          <input type="range" id="glassIntensity" min="0" max="100" step="5" value="50">
+          <small class="muted">Shine on buttons when you move the mouse. 0 turns it off.</small>
+        </label>
+        <div class="row gap">
+          <button id="reportBtn">Copy report</button>
+          <span id="reportText" class="muted"></span>
+        </div>
         <div class="row gap">
           <button id="updateBtn">Check for updates</button>
           <span id="updateText" class="muted"></span>

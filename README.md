@@ -23,8 +23,14 @@ Windows 11 style interface.
 - **Folder watching** — changed files are unpinned and reloaded one by
   one after they stop changing. **Release all** frees everything at once
   before a game or app update.
-- **Simple pages** — Dashboard, Folders (size, in RAM, status), Settings
-  (profiles, cache size limited by your PC's RAM), Activity (log).
+- **Simple pages** — Dashboard (live CPU/RAM/disk graphs, RAM Boost),
+  Folders (on/off switch, size, in RAM, status, optional linked .exe),
+  Settings (profiles, cache size limited by your PC's RAM, glass effect
+  intensity slider, Copy report), Activity (log).
+- **App-linked folders** — pick an .exe for a folder; it loads when the
+  app starts and releases 60 seconds after the app closes.
+- **Tray panel** — left-click the tray icon for RAM, pinned size,
+  Start/Stop, RAM Boost and Open app.
 - **Speed test** — unbuffered disk read vs RAM read, measured honestly.
 - **Proper installers** — `.msi` and NSIS `.exe`, built by GitHub Actions.
 

@@ -39,6 +39,8 @@ async function loadSettings() {
   $("maxFileMb").value = settings.max_file_mb;
   $("refreshMin").value = settings.refresh_min;
   $("autoCache").checked = settings.auto_cache;
+  $("glassIntensity").value = settings.glass_intensity ?? 50;
+  applyGlass(settings.glass_intensity ?? 50);
   $("profile").value = profileForValues();
   try {
     $("autostart").checked = await window.__TAURI__.autostart.isEnabled();
@@ -50,6 +52,7 @@ async function saveSettings() {
   settings.max_file_mb = parseInt($("maxFileMb").value, 10) || 512;
   settings.refresh_min = parseInt($("refreshMin").value, 10) || 10;
   settings.auto_cache = $("autoCache").checked;
+  settings.glass_intensity = parseInt($("glassIntensity").value, 10) || 0;
   settings.profile = profileForValues();
   $("profile").value = settings.profile;
   await invoke("save_settings", { settings });
@@ -63,15 +66,53 @@ async function refreshFolders() {
     $("emptyFolders").style.display = rows.length ? "none" : "block";
     for (const row of rows) {
       const tr = document.createElement("tr");
+      const tdOn = document.createElement("td");
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.checked = row.enabled;
+      toggle.title = "Cache this folder";
+      toggle.onchange = async () => {
+        settings = await invoke("set_folder_enabled", { path: row.path, enabled: toggle.checked });
+        refreshFolders();
+        refreshStatus();
+      };
+      tdOn.appendChild(toggle);
+      tr.appendChild(tdOn);
       const cells = [row.path, fmtSize(row.size_bytes),
         row.files_in_ram ? fmtSize(row.in_ram_bytes) + " (" + row.files_in_ram + " files)" : "—",
-        row.status];
+        row.enabled ? row.status : "Off"];
       cells.forEach((text, i) => {
         const td = document.createElement("td");
         td.textContent = text;
         if (i === 0) td.className = "path";
         tr.appendChild(td);
       });
+      const tdExe = document.createElement("td");
+      const exeBtn = document.createElement("button");
+      exeBtn.textContent = row.exe ? row.exe.split("\\").pop() : "Choose .exe";
+      exeBtn.title = row.exe || "Load this folder when an app starts";
+      exeBtn.onclick = async () => {
+        if (row.exe) {
+          const clear = await window.__TAURI__.dialog.confirm(
+            "Remove the linked app for this folder?",
+            { title: "TurboRAM Cache", kind: "info" });
+          if (clear) {
+            settings = await invoke("set_folder_exe", { path: row.path, exe: "" });
+            refreshFolders();
+          }
+          return;
+        }
+        const selected = await window.__TAURI__.dialog.open({
+          multiple: false,
+          filters: [{ name: "App", extensions: ["exe"] }],
+        });
+        if (selected) {
+          settings = await invoke("set_folder_exe", { path: row.path, exe: selected });
+          refreshFolders();
+        }
+      };
+      tdExe.appendChild(exeBtn);
+      tr.appendChild(tdExe);
       const td = document.createElement("td");
       const btn = document.createElement("button");
       btn.textContent = "Remove";
@@ -236,5 +277,95 @@ try {
   });
 } catch (e) { console.error(e); }
 
-loadSettings().then(() => { refreshStatus(); refreshFolders(); });
+$("boostBtn").onclick = async () => {
+  const ok = await window.__TAURI__.dialog.confirm(
+    "RAM Boost asks background apps to release RAM. Apps you can see are skipped. Other apps may be briefly slower when you return to them. Continue?",
+    { title: "TurboRAM Cache", kind: "warning" });
+  if (!ok) return;
+  $("benchText").textContent = "Boosting...";
+  try {
+    const r = await invoke("ram_boost");
+    $("benchText").textContent = r.message;
+  } catch (e) {
+    $("benchText").textContent = String(e);
+  }
+  refreshStatus();
+};
+$("reportBtn").onclick = async () => {
+  try {
+    const report = await invoke("copy_report");
+    await navigator.clipboard.writeText(report);
+    $("reportText").textContent = "Report copied. Paste it anywhere.";
+  } catch (e) {
+    $("reportText").textContent = String(e);
+  }
+};
+function applyGlass(value) {
+  document.documentElement.style.setProperty("--glass", value / 100);
+  $("glassVal").textContent = value + "%";
+}
+$("glassIntensity").oninput = () => applyGlass(Number($("glassIntensity").value));
+$("glassIntensity").addEventListener("change", saveSettings);
+document.addEventListener("pointermove", (e) => {
+  const el = e.target.closest("button, .nav");
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  el.style.setProperty("--mx", ((e.clientX - rect.left) / rect.width * 100) + "%");
+  el.style.setProperty("--my", ((e.clientY - rect.top) / rect.height * 100) + "%");
+});
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("button, .nav");
+  if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rect = el.getBoundingClientRect();
+  const ripple = document.createElement("span");
+  ripple.className = "ripple";
+  const size = Math.max(rect.width, rect.height);
+  ripple.style.width = ripple.style.height = size + "px";
+  ripple.style.left = (e.clientX - rect.left - size / 2) + "px";
+  ripple.style.top = (e.clientY - rect.top - size / 2) + "px";
+  el.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 500);
+});
+const history = { cpu: [], ram: [], read: [], write: [] };
+function drawGraph(id, data, max) {
+  const canvas = $(id);
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (data.length < 2) return;
+  ctx.strokeStyle = "#4cc2ff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  data.forEach((value, i) => {
+    const x = (i / 59) * canvas.width;
+    const y = canvas.height - Math.min(value / max, 1) * (canvas.height - 4) - 2;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+async function refreshMetrics() {
+  if (document.hidden) return;
+  try {
+    const m = await invoke("get_metrics");
+    const ramPct = m.ram_total ? (m.ram_used / m.ram_total) * 100 : 0;
+    history.cpu.push(m.cpu_percent);
+    history.ram.push(ramPct);
+    history.read.push(m.disk_read_mb_s ?? 0);
+    history.write.push(m.disk_write_mb_s ?? 0);
+    for (const key of Object.keys(history)) {
+      if (history[key].length > 60) history[key].shift();
+    }
+    $("cpuVal").textContent = Math.round(m.cpu_percent) + "%";
+    $("ramVal").textContent = Math.round(ramPct) + "%";
+    $("diskReadVal").textContent = m.disk_read_mb_s == null
+      ? "Not available" : m.disk_read_mb_s.toFixed(1) + " MB/s";
+    $("diskWriteVal").textContent = m.disk_write_mb_s == null
+      ? "Not available" : m.disk_write_mb_s.toFixed(1) + " MB/s";
+    drawGraph("cpuGraph", history.cpu, 100);
+    drawGraph("ramGraph", history.ram, 100);
+    drawGraph("diskReadGraph", history.read, Math.max(10, ...history.read));
+    drawGraph("diskWriteGraph", history.write, Math.max(10, ...history.write));
+  } catch (e) { console.error(e); }
+}
+loadSettings().then(() => { refreshStatus(); refreshFolders(); refreshMetrics(); });
 setInterval(refreshStatus, 1000);
+setInterval(refreshMetrics, 1000);

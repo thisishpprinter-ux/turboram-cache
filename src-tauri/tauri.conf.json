@@ -12,6 +12,18 @@
         "minWidth": 820,
         "title": "TurboRAM Cache",
         "width": 980
+      },
+      {
+        "label": "tray",
+        "url": "tray.html",
+        "title": "TurboRAM Cache",
+        "width": 300,
+        "height": 340,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true
       }
     ],
     "withGlobalTauri": true
@@ -42,5 +54,5 @@
   },
   "identifier": "com.turboram.cache",
   "productName": "TurboRAM Cache",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

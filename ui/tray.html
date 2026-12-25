@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>TurboRAM Cache</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { padding: 16px; }
+  h1 { font-size: 16px; }
+  .row { flex-direction: column; align-items: stretch; gap: 8px; }
+  p { margin: 4px 0; color: var(--muted); }
+  p b { color: var(--text); }
+</style>
+</head>
+<body>
+<h1>TurboRAM Cache</h1>
+<p>RAM available: <b id="ram">—</b></p>
+<p>In RAM: <b id="pinned">—</b></p>
+<p>Status: <b id="status">—</b></p>
+<div class="row" style="margin-top:16px">
+  <button id="mainBtn" class="primary">Start cache</button>
+  <button id="boostBtn">RAM Boost</button>
+  <button id="openBtn">Open app</button>
+</div>
+<script>
+const invoke = window.__TAURI__.core.invoke;
+const fmt = (b) => (b / 1073741824).toFixed(1) + " GB";
+let running = false;
+async function refresh() {
+  try {
+    const s = await invoke("get_status");
+    running = s.running;
+    document.getElementById("ram").textContent = fmt(s.free_ram);
+    document.getElementById("pinned").textContent =
+      Math.round(s.pinned_bytes / 1048576) + " MB (" + s.pinned_files + " files)";
+    document.getElementById("status").textContent =
+      s.busy ? "Loading" : s.running ? "Running" : "Stopped";
+    document.getElementById("mainBtn").textContent = s.running ? "Stop" : "Start cache";
+  } catch (e) { console.error(e); }
+}
+document.getElementById("mainBtn").onclick = async () => {
+  await invoke(running ? "stop_cache" : "start_cache");
+  refresh();
+};
+document.getElementById("boostBtn").onclick = async () => {
+  const ok = await window.__TAURI__.dialog.confirm(
+    "RAM Boost asks background apps to release RAM. Continue?",
+    { title: "TurboRAM Cache", kind: "warning" });
+  if (ok) { await invoke("ram_boost"); refresh(); }
+};
+document.getElementById("openBtn").onclick = async () => {
+  const main = await window.__TAURI__.webviewWindow.WebviewWindow.getByLabel("main");
+  if (main) { await main.show(); await main.setFocus(); }
+  const panel = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+  await panel.hide();
+};
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
