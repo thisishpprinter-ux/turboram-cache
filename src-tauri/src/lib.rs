@@ -1,6 +1,7 @@
 use cache_engine::{
-    benchmark_read, is_dangerous_folder, profile_preset, safe_budget, scan_folder,
-    select_with_skipped, warm_files, CacheConfig, UsageTracker,
+    benchmark_read, effective_available, is_dangerous_folder, pressure_cooldown_elapsed,
+    profile_preset, safe_budget, scan_folder_detailed, select_with_skipped, warm_files,
+    CacheConfig, Generation, UsageTracker,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -21,9 +22,6 @@ pub struct Settings {
     pub refresh_min: u64,
     pub auto_cache: bool,
     pub profile: String,
-    pub game_mode: bool,
-    pub etw_learning: bool,
-    pub language: String,
 }
 
 impl Default for Settings {
@@ -35,9 +33,6 @@ impl Default for Settings {
             refresh_min: 10,
             auto_cache: true,
             profile: "balanced".into(),
-            game_mode: false,
-            etw_learning: false,
-            language: "bn".into(),
         }
     }
 }
@@ -56,15 +51,12 @@ pub struct Status {
     pub refresh_count: u64,
     pub top_files: Vec<String>,
     pub skipped_files: Vec<String>,
-    pub game_detected: String,
     pub pinned_files: usize,
     pub pinned_bytes: u64,
     pub locked_bytes: u64,
     pub pin_mode: String,
     pub progress_done: usize,
     pub progress_total: usize,
-    pub etw_status: String,
-    pub opened_pinned: Option<String>,
     pub log: Vec<String>,
 }
 
@@ -72,7 +64,6 @@ struct Inner {
     settings: Settings,
     status: Status,
     cached_paths: Vec<PathBuf>,
-    tracker: UsageTracker,
     pinned: Vec<PinnedFile>,
 }
 
@@ -125,6 +116,8 @@ struct AppState {
     config_path: Arc<Mutex<Option<PathBuf>>>,
     worker_running: Arc<AtomicBool>,
     watcher: Arc<Mutex<Option<notify::RecommendedWatcher>>>,
+    generation: Arc<Generation>,
+    last_pressure_release: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
 fn log(inner: &mut Inner, message: impl Into<String>) {
@@ -182,32 +175,6 @@ fn cached_ram_info() -> u64 {
     }
 }
 
-/// Save usage history next to settings.json so learning survives restarts.
-fn save_tracker(state: &AppState) {
-    let rows = state.inner.lock().unwrap().tracker.export();
-    if let Some(path) = state.config_path.lock().unwrap().clone() {
-        let history = path.with_file_name("usage-history.json");
-        if let Ok(json) = serde_json::to_string(&rows) {
-            let _ = std::fs::write(history, json);
-        }
-    }
-}
-
-fn load_tracker(state: &AppState) {
-    if let Some(path) = state.config_path.lock().unwrap().clone() {
-        let history = path.with_file_name("usage-history.json");
-        if let Ok(text) = std::fs::read_to_string(history) {
-            if let Ok(rows) = serde_json::from_str::<Vec<(String, u32, u64)>>(&text) {
-                let mut inner = state.inner.lock().unwrap();
-                inner.tracker.import(rows);
-                inner
-                    .tracker
-                    .prune(Duration::from_secs(90 * 24 * 3600));
-            }
-        }
-    }
-}
-
 #[tauri::command]
 fn get_status(state: State<AppState>) -> Status {
     let (total, free, used) = ram_info();
@@ -238,7 +205,7 @@ fn save_settings(state: State<AppState>, mut settings: Settings) {
     {
         let mut inner = state.inner.lock().unwrap();
         inner.settings = settings.clone();
-        log(&mut inner, "Settings save holo.");
+        log(&mut inner, "Settings saved.");
     }
     save_settings_file(&state, &settings);
 }
@@ -257,10 +224,10 @@ fn add_folder(state: State<AppState>, path: String) -> Settings {
             if is_dangerous_folder(Path::new(&path)) {
                 log(
                     &mut inner,
-                    format!("Sotorko: {path} puro drive/system folder mone hocche. Cache slow hote pare, nirdishto game/software folder beche nao."),
+                    format!("Warning: {path} looks like a whole drive or system folder. Caching it may be slow; a specific game/software folder works better."),
                 );
             } else {
-                log(&mut inner, format!("Folder add holo: {path}"));
+                log(&mut inner, format!("Folder added: {path}"));
             }
         }
         inner.settings.clone()
@@ -271,13 +238,26 @@ fn add_folder(state: State<AppState>, path: String) -> Settings {
 
 #[tauri::command]
 fn remove_folder(state: State<AppState>, path: String) -> Settings {
+    state.generation.bump();
     let settings = {
         let mut inner = state.inner.lock().unwrap();
         inner
             .settings
             .folders
             .retain(|f| !f.eq_ignore_ascii_case(&path));
-        log(&mut inner, format!("Folder remove holo: {path}"));
+        // Free this folder's RAM at once.
+        let root = PathBuf::from(&path);
+        inner.pinned.retain(|p| !p.path.starts_with(&root));
+        inner.cached_paths.retain(|p| !p.starts_with(&root));
+        inner.status.pinned_files = inner.pinned.len();
+        inner.status.pinned_bytes = inner.pinned.iter().map(|p| p.size).sum();
+        inner.status.locked_bytes = inner
+            .pinned
+            .iter()
+            .filter(|p| p.locked)
+            .map(|p| p.size)
+            .sum();
+        log(&mut inner, format!("Folder removed: {path}"));
         inner.settings.clone()
     };
     save_settings_file(&state, &settings);
@@ -286,9 +266,11 @@ fn remove_folder(state: State<AppState>, path: String) -> Settings {
 
 /// Try to raise this process's working-set limits so VirtualLock can pin
 /// more pages. Microsoft documents that locking is limited to roughly the
-/// minimum working set, and raising the limits needs the
-/// SE_INC_BASE_PRIORITY_NAME privilege (administrators / power users).
-/// Without it this call simply fails and we fall back gracefully.
+/// minimum working set minus overhead. Raising the minimum working set
+/// needs the "Increase a process working set" privilege
+/// (SeIncreaseWorkingSetPrivilege), which standard users may not hold;
+/// without it this call fails, we log the error, and pinning falls back
+/// to whatever can be locked plus standby warming.
 #[cfg(windows)]
 fn raise_working_set_limit(budget: u64) {
     use windows::Win32::System::Memory::{
@@ -298,12 +280,16 @@ fn raise_working_set_limit(budget: u64) {
     let min = budget.saturating_add(64 * 1024 * 1024) as usize;
     let max = budget.saturating_add(256 * 1024 * 1024) as usize;
     unsafe {
-        let _ = SetProcessWorkingSetSizeEx(
+        if let Err(e) = SetProcessWorkingSetSizeEx(
             GetCurrentProcess(),
             min,
             max,
             QUOTA_LIMITS_HARDWS_MIN_DISABLE,
-        );
+        ) {
+            eprintln!(
+                "SetProcessWorkingSetSizeEx failed ({e}); VirtualLock will be limited."
+            );
+        }
     }
 }
 
@@ -373,18 +359,32 @@ fn pin_file(_path: &Path, _size: u64) -> Option<PinnedFile> {
     None
 }
 
-/// Lower this thread's I/O priority so loading does not fight the user.
+/// Lower this thread's priority so loading does not fight the user.
+/// THREAD_MODE_BACKGROUND_BEGIN is deliberately NOT used: it also
+/// lowers memory priority, which can make Windows drop warmed pages
+/// early. Below-normal priority keeps normal memory priority.
 fn set_background_io() {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
         };
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 
 fn warm_once(state: &AppState, is_refresh: bool) {
+    // Capture the generation: if Stop/Release/Remove happens while we
+    // load, the generation changes and this pass must not store pins.
+    let generation = state.generation.current();
+    if is_refresh
+        && !pressure_cooldown_elapsed(
+            *state.last_pressure_release.lock().unwrap(),
+            std::time::Instant::now(),
+        )
+    {
+        return;
+    }
     set_background_io();
     let settings = {
         let mut inner = state.inner.lock().unwrap();
@@ -399,25 +399,31 @@ fn warm_once(state: &AppState, is_refresh: bool) {
 
     let (total_ram, available_ram, _) = ram_info();
     let configured = (settings.cache_gb * 1024.0 * 1024.0 * 1024.0) as u64;
-    // Never exceed the user budget; always leave safe free RAM for Windows.
-    let limit = safe_budget(configured, total_ram, available_ram);
+    // Count our own pinned bytes as reusable, otherwise the budget
+    // shrinks on every refresh while old files are still pinned.
+    let own_pinned = state.inner.lock().unwrap().status.pinned_bytes;
+    let limit = safe_budget(
+        configured,
+        total_ram,
+        effective_available(available_ram, own_pinned),
+    );
     let config = CacheConfig {
         limit_bytes: limit,
         max_file_bytes: settings.max_file_mb * 1024 * 1024,
         ..CacheConfig::default()
     };
 
-    // Scan without holding the mutex: clone the tracker snapshot first.
-    let tracker_snapshot = state.inner.lock().unwrap().tracker.clone();
+    // Scan without holding the mutex.
     let mut candidates = Vec::new();
+    let mut excluded = Vec::new();
     for folder in &settings.folders {
-        candidates.extend(scan_folder(
-            &PathBuf::from(folder),
-            &config,
-            &tracker_snapshot,
-        ));
+        let (found, skipped_here) =
+            scan_folder_detailed(&PathBuf::from(folder), &config, &UsageTracker::new());
+        candidates.extend(found);
+        excluded.extend(skipped_here);
     }
-    let (picked, skipped) = select_with_skipped(candidates, limit);
+    let (picked, mut skipped) = select_with_skipped(candidates, limit);
+    skipped.extend(excluded);
     let picked_bytes: u64 = picked.iter().map(|f| f.size).sum();
     let top_files: Vec<String> = picked
         .iter()
@@ -454,7 +460,7 @@ fn warm_once(state: &AppState, is_refresh: bool) {
         inner.status.busy = false;
         log(
             &mut inner,
-            "Cache korar moto file pawa gelo na, ba RAM budget khub kom. Folder/settings check koro.",
+            "No files could be cached, or the RAM budget is too small. Check folders and settings.",
         );
         return;
     }
@@ -473,7 +479,9 @@ fn warm_once(state: &AppState, is_refresh: bool) {
     let mut pinned: Vec<PinnedFile> = Vec::new();
     let mut fallback_paths: Vec<PathBuf> = Vec::new();
     for (i, file) in picked.iter().enumerate() {
-        if state.cancel.load(Ordering::Relaxed) {
+        if state.cancel.load(Ordering::Relaxed)
+            || !state.generation.is_current(generation)
+        {
             break;
         }
         match pin_file(&file.path, file.size) {
@@ -502,6 +510,18 @@ fn warm_once(state: &AppState, is_refresh: bool) {
     }
     .to_string();
 
+    if !state.generation.is_current(generation) {
+        // Stop/Release/Remove happened during loading: drop these pins
+        // instead of restoring them.
+        drop(pinned);
+        let mut inner = state.inner.lock().unwrap();
+        inner.status.busy = false;
+        log(
+            &mut inner,
+            "Loading cancelled; no files were pinned again.",
+        );
+        return;
+    }
     {
         let mut inner = state.inner.lock().unwrap();
         inner.status.busy = false;
@@ -518,9 +538,6 @@ fn warm_once(state: &AppState, is_refresh: bool) {
         if is_refresh {
             inner.status.refresh_count += 1;
         }
-        // NOTE: we deliberately do NOT record our own picks as "usage".
-        // Real usage learning comes from ETW (optional) and file access
-        // times; recording ourselves would teach the app nothing.
         inner.cached_paths = picked.iter().map(|f| f.path.clone()).collect();
         inner.pinned = pinned;
         let cached_files = inner.status.cached_files;
@@ -535,12 +552,11 @@ fn warm_once(state: &AppState, is_refresh: bool) {
                 if skipped.is_empty() {
                     String::new()
                 } else {
-                    format!(", {} file budget-e dhoreni", skipped.len())
+                    format!(", {} files did not fit the budget", skipped.len())
                 }
             ),
         );
     }
-    save_tracker(state);
 }
 
 #[tauri::command]
@@ -552,11 +568,11 @@ fn start_cache_inner(state: &AppState) {
     {
         let mut inner = state.inner.lock().unwrap();
         if inner.settings.folders.is_empty() {
-            log(&mut inner, "Age ekta folder add koro.");
+            log(&mut inner, "Add a folder first.");
             return;
         }
         inner.status.running = true;
-        log(&mut inner, "Cache start hocche...");
+        log(&mut inner, "Cache starting...");
     }
     state.cancel.store(false, Ordering::Relaxed);
     setup_watcher(state);
@@ -590,17 +606,81 @@ fn start_cache_inner(state: &AppState) {
     });
 }
 
-/// Watch selected folders; when files change, unpin + reload them
-/// (a debounced refresh) so updates are never blocked by stale mappings.
+/// Reload only the files that changed: unpin them, then pin the new
+/// version if it is still eligible and fits the remaining budget.
+fn reload_changed_files(state: &AppState, changed: Vec<PathBuf>) {
+    let generation = state.generation.current();
+    let (settings, running) = {
+        let inner = state.inner.lock().unwrap();
+        (inner.settings.clone(), inner.status.running)
+    };
+    if !running {
+        return;
+    }
+    let config = CacheConfig {
+        max_file_bytes: settings.max_file_mb * 1024 * 1024,
+        ..CacheConfig::default()
+    };
+    let mut reloaded = 0usize;
+    for path in changed {
+        if !state.generation.is_current(generation) {
+            return;
+        }
+        // Unpin the old version first so updates are never blocked.
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.pinned.retain(|p| p.path != path);
+        }
+        let size = match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => m.len(),
+            _ => continue,
+        };
+        if cache_engine::is_excluded(&path, size, &config) {
+            continue;
+        }
+        let budget = (settings.cache_gb * 1024.0 * 1024.0 * 1024.0) as u64;
+        let current = state.inner.lock().unwrap().status.pinned_bytes;
+        if current + size > budget {
+            continue;
+        }
+        if let Some(pinned) = pin_file(&path, size) {
+            if !state.generation.is_current(generation) {
+                return;
+            }
+            let mut inner = state.inner.lock().unwrap();
+            inner.pinned.push(pinned);
+            reloaded += 1;
+        }
+    }
+    // Refresh pinned totals from the real pin list.
+    let mut inner = state.inner.lock().unwrap();
+    inner.status.pinned_files = inner.pinned.len();
+    inner.status.pinned_bytes = inner.pinned.iter().map(|p| p.size).sum();
+    inner.status.locked_bytes = inner
+        .pinned
+        .iter()
+        .filter(|p| p.locked)
+        .map(|p| p.size)
+        .sum();
+    if reloaded > 0 {
+        log(
+            &mut inner,
+            format!("Reloaded {reloaded} changed file(s) into RAM."),
+        );
+    }
+}
+
+/// Watch selected folders. Changed files are queued (never lost while
+/// busy), debounced until they stop changing, then reloaded one by one.
 fn setup_watcher(state: &AppState) {
     use notify::{RecursiveMode, Watcher};
     let folders = state.inner.lock().unwrap().settings.folders.clone();
     let state_clone = state.clone();
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<PathBuf>>();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             if event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove() {
-                let _ = tx.send(());
+                let _ = tx.send(event.paths);
             }
         }
     });
@@ -610,18 +690,24 @@ fn setup_watcher(state: &AppState) {
         }
         *state.watcher.lock().unwrap() = Some(watcher);
         std::thread::spawn(move || {
-            while rx.recv().is_ok() {
-                // Debounce bursts (game updates touch many files).
-                std::thread::sleep(Duration::from_secs(5));
-                while rx.try_recv().is_ok() {}
-                let running = state_clone.inner.lock().unwrap().status.running;
-                if running {
-                    {
-                        let mut inner = state_clone.inner.lock().unwrap();
-                        log(&mut inner, "Folder-e change dhora porlo, cache reload hocche...");
+            let mut pending: Vec<PathBuf> = Vec::new();
+            while let Ok(paths) = rx.recv() {
+                pending.extend(paths);
+                // Wait until changes stop for 3 seconds (updates burst).
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(3)) {
+                        Ok(more) => pending.extend(more),
+                        Err(_) => break,
                     }
-                    warm_once(&state_clone, true);
                 }
+                pending.sort();
+                pending.dedup();
+                let changed = std::mem::take(&mut pending);
+                // If a load is in progress, wait for it; events stay queued.
+                while state_clone.inner.lock().unwrap().status.busy {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                reload_changed_files(&state_clone, changed);
             }
         });
     }
@@ -633,16 +719,25 @@ fn stop_cache(state: State<AppState>) {
 }
 
 fn stop_cache_inner(state: &AppState) {
+    state.generation.bump();
     state.cancel.store(true, Ordering::Relaxed);
     let mut inner = state.inner.lock().unwrap();
     inner.status.running = false;
-    log(&mut inner, "Cache bondho kora holo.");
+    inner.pinned.clear();
+    inner.status.pinned_files = 0;
+    inner.status.pinned_bytes = 0;
+    inner.status.locked_bytes = 0;
+    inner.status.cached_files = 0;
+    inner.status.cached_bytes = 0;
+    inner.cached_paths.clear();
+    log(&mut inner, "Cache stopped and RAM released.");
 }
 
 /// Release every pinned mapping immediately, so games/software can
 /// update, truncate or delete their files without interference.
 #[tauri::command]
 fn release_all(state: State<AppState>) {
+    state.generation.bump();
     state.cancel.store(true, Ordering::Relaxed);
     let mut inner = state.inner.lock().unwrap();
     inner.status.running = false;
@@ -655,12 +750,13 @@ fn release_all(state: State<AppState>) {
     inner.cached_paths.clear();
     log(
         &mut inner,
-        "Sob pinned file release kora holo. Ekhon game/software update korte parbe.",
+        "All pinned files released. Games and software can update now.",
     );
 }
 
 #[tauri::command]
 fn clear_cache(state: State<AppState>) {
+    state.generation.bump();
     state.cancel.store(true, Ordering::Relaxed);
     let mut inner = state.inner.lock().unwrap();
     inner.status.running = false;
@@ -674,7 +770,7 @@ fn clear_cache(state: State<AppState>) {
     inner.cached_paths.clear();
     log(
         &mut inner,
-        "Cache clear. Windows standby RAM dorkar moto chere dibe.",
+        "Cache cleared. Windows will release standby RAM as needed.",
     );
 }
 
@@ -749,7 +845,7 @@ async fn benchmark(state: State<'_, AppState>) -> Result<BenchmarkResult, String
             .iter()
             .max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
             .cloned()
-            .ok_or("Age cache start koro, tarpor benchmark.")?
+            .ok_or("Start the cache first, then run the speed test.")?
     };
     tauri::async_runtime::spawn_blocking(move || {
         // Disk first (unbuffered, bypasses cache), then RAM (normal read).
@@ -768,206 +864,154 @@ async fn benchmark(state: State<'_, AppState>) -> Result<BenchmarkResult, String
 }
 
 #[derive(Serialize)]
-struct BoostResult {
-    processes_trimmed: usize,
-    freed_mb: f64,
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    update_available: bool,
+    url: String,
     message: String,
 }
 
-/// RAM Boost: ask other apps to release RAM they are not actively using
-/// (trim their working sets). Windows can page the data back in when an
-/// app needs it, so this is a gentle cleanup, not a kill. System and
-/// critical processes are always skipped.
-fn ram_boost_inner(state: &AppState) -> BoostResult {
-    const SKIP: &[&str] = &[
-        "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
-        "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
-        "dwm.exe", "explorer.exe", "fontdrvhost.exe", "sihost.exe",
-        "taskhostw.exe", "ctfmon.exe", "conhost.exe", "audiodg.exe",
-        "spoolsv.exe", "searchindexer.exe", "msmpeng.exe",
-        "securityhealthservice.exe", "wmiprvse.exe", "dllhost.exe",
-        "runtimebroker.exe", "shellexperiencehost.exe",
-        "startmenuexperiencehost.exe", "textinputhost.exe",
-    ];
-    let own_pid = std::process::id();
-    let mut system = System::new();
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let before: u64 = system.processes().values().map(|p| p.memory()).sum();
-    let mut trimmed = 0usize;
-
-    #[cfg(windows)]
-    {
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
-        use windows::Win32::System::Threading::{
-            OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
-        };
-        for (pid, process) in system.processes() {
-            let pid_u32 = pid.as_u32();
-            if pid_u32 <= 4 || pid_u32 == own_pid {
-                continue;
-            }
-            let name = process.name().to_string_lossy().to_lowercase();
-            // Never trim games or the foreground app: that causes stutter.
-            if SKIP.contains(&name.as_str())
-                || GAME_PROCESSES.contains(&name.as_str())
-                || pid_u32 == foreground_pid()
-                || process.memory() < 20 * 1024 * 1024
-            {
-                continue;
-            }
-            unsafe {
-                if let Ok(handle) = OpenProcess(
-                    PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION,
-                    false,
-                    pid_u32,
-                ) {
-                    if EmptyWorkingSet(handle).is_ok() {
-                        trimmed += 1;
-                    }
-                    let _ = CloseHandle(handle);
-                }
-            }
-        }
-    }
-
-    std::thread::sleep(Duration::from_millis(400));
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let after: u64 = system.processes().values().map(|p| p.memory()).sum();
-    let freed_mb = before.saturating_sub(after) as f64 / 1048576.0;
-    let message = format!(
-        "RAM Boost: {trimmed} app theke pray {freed_mb:.0} MB RAM mukto holo."
-    );
-    {
-        let mut inner = state.inner.lock().unwrap();
-        log(&mut inner, message.clone());
-    }
-    BoostResult {
-        processes_trimmed: trimmed,
-        freed_mb,
-        message,
-    }
+fn parse_version(text: &str) -> Vec<u64> {
+    text.trim()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|part| {
+            part.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .unwrap_or(0)
+        })
+        .collect()
 }
 
-fn foreground_pid() -> u32 {
-    #[cfg(windows)]
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowThreadProcessId,
-        };
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-        pid
-    }
-    #[cfg(not(windows))]
-    {
-        0
-    }
+fn version_is_newer(latest: &str, current: &str) -> bool {
+    let mut a = parse_version(latest);
+    let mut b = parse_version(current);
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a > b
 }
 
+/// Update check runs in Rust (the webview CSP does not allow it).
 #[tauri::command]
-async fn ram_boost(state: State<'_, AppState>) -> Result<BoostResult, String> {
-    let state = state.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || ram_boost_inner(&state))
-        .await
-        .unwrap_or(BoostResult {
-            processes_trimmed: 0,
-            freed_mb: 0.0,
-            message: "RAM Boost cholte parlo na.".into(),
-        }))
+async fn check_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let response = ureq::get(
+            "https://api.github.com/repos/thisishpprinter-ux/turboram-cache/releases/latest",
+        )
+        .set("User-Agent", "TurboRAM-Cache")
+        .call()
+        .map_err(|e| format!("Could not check for updates: {e}"))?;
+        let json: serde_json::Value = response
+            .into_json()
+            .map_err(|e| format!("Could not read the update reply: {e}"))?;
+        let latest = json["tag_name"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches('v')
+            .to_string();
+        let url = json["html_url"].as_str().unwrap_or("").to_string();
+        let update_available = version_is_newer(&latest, &current);
+        let message = if update_available {
+            format!("Version {latest} is available. You have {current}.")
+        } else {
+            format!("You are on the latest version ({current}).")
+        };
+        Ok(UpdateInfo {
+            current,
+            latest,
+            update_available,
+            url,
+            message,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
-struct OptimizeResult {
-    message: String,
+struct FolderStat {
+    path: String,
+    size_bytes: u64,
+    in_ram_bytes: u64,
+    files_in_ram: usize,
+    status: String,
 }
 
-fn old_temp_files() -> Vec<(PathBuf, u64)> {
-    let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
-        let cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
-        for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_file()
-                    && meta.modified().map(|t| t < cutoff).unwrap_or(false)
-                {
-                    out.push((entry.path(), meta.len()));
+fn folder_size(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.is_dir() {
+                        stack.push(entry.path());
+                    } else {
+                        total += meta.len();
+                    }
                 }
             }
         }
     }
-    out
+    total
 }
 
 #[tauri::command]
-fn temp_cleanup_size() -> f64 {
-    old_temp_files().iter().map(|(_, size)| *size).sum::<u64>() as f64 / 1048576.0
+async fn folder_stats(state: State<'_, AppState>) -> Result<Vec<FolderStat>, String> {
+    let (folders, pinned, running) = {
+        let inner = state.inner.lock().unwrap();
+        (
+            inner.settings.folders.clone(),
+            inner
+                .pinned
+                .iter()
+                .map(|p| (p.path.clone(), p.size))
+                .collect::<Vec<_>>(),
+            inner.status.running,
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        folders
+            .iter()
+            .map(|folder| {
+                let root = PathBuf::from(folder);
+                let in_ram: Vec<u64> = pinned
+                    .iter()
+                    .filter(|(path, _)| path.starts_with(&root))
+                    .map(|(_, size)| *size)
+                    .collect();
+                FolderStat {
+                    path: folder.clone(),
+                    size_bytes: folder_size(&root),
+                    in_ram_bytes: in_ram.iter().sum(),
+                    files_in_ram: in_ram.len(),
+                    status: if !root.exists() {
+                        "Not found".into()
+                    } else if !in_ram.is_empty() {
+                        "In RAM".into()
+                    } else if running {
+                        "Waiting".into()
+                    } else {
+                        "Ready".into()
+                    },
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
-/// One-click Optimize: RAM Boost + cache refresh + old temp cleanup.
-/// Temp files are deleted only when the user confirmed after seeing size.
-#[tauri::command]
-async fn optimize(
-    state: State<'_, AppState>,
-    delete_temp: bool,
-) -> Result<OptimizeResult, String> {
-    let state = state.inner().clone();
-    Ok(
-        tauri::async_runtime::spawn_blocking(move || optimize_inner(&state, delete_temp))
-            .await
-            .unwrap_or(OptimizeResult {
-                message: "Optimize cholte parlo na.".into(),
-            }),
-    )
-}
-
-fn optimize_inner(state: &AppState, delete_temp: bool) -> OptimizeResult {
-    let boost = ram_boost_inner(state);
-    let mut cleaned_mb = 0.0f64;
-    if delete_temp {
-        for (path, size) in old_temp_files() {
-            if std::fs::remove_file(&path).is_ok() {
-                cleaned_mb += size as f64 / 1048576.0;
-            }
-        }
-    }
-    let has_folders = !state.inner.lock().unwrap().settings.folders.is_empty();
-    if has_folders {
-        start_cache_inner(state);
-    }
-    let message = format!(
-        "Optimize done: {:.0} MB RAM mukto, {:.0} MB temp porishkar{}.",
-        boost.freed_mb,
-        cleaned_mb,
-        if has_folders { ", cache refresh shuru" } else { "" }
-    );
-    {
-        let mut inner = state.inner.lock().unwrap();
-        log(&mut inner, message.clone());
-    }
-    OptimizeResult { message }
-}
-
-const GAME_PROCESSES: &[&str] = &[
-    "gta5.exe", "rdr2.exe", "valorant.exe", "valorant-win64-shipping.exe",
-    "cs2.exe", "csgo.exe", "dota2.exe", "league of legends.exe",
-    "fortniteclient-win64-shipping.exe", "pubg.exe", "tslgame.exe",
-    "apex legends.exe", "r5apex.exe", "eldenring.exe", "witcher3.exe",
-    "cyberpunk2077.exe", "minecraft.exe", "minecraftlauncher.exe", "robloxplayerbeta.exe",
-    "fifa23.exe", "fc24.exe", "fc25.exe", "efootball.exe", "genshinimpact.exe",
-    "starrail.exe", "wow.exe", "overwatch.exe", "destiny2.exe", "warframe.x64.exe",
-];
-
-/// Background monitor: Game Mode detection (cache only, never trim)
-/// and memory-pressure protection for pinned files.
+/// Memory-pressure protection: release pins quickly when RAM is tight,
+/// then wait (cooldown) before pinning again.
 fn monitor_loop(state: AppState) {
-    let mut game_was_running = false;
     loop {
         std::thread::sleep(Duration::from_secs(15));
-        let settings = state.inner.lock().unwrap().settings.clone();
-
-        // Memory pressure: release pins quickly so Windows/other apps
-        // are never starved by our cache.
         let (total_ram, available_ram, _) = ram_info();
         let reserve = ((total_ram as f64 * 0.10) as u64).max(512 * 1024 * 1024);
         if available_ram < reserve {
@@ -977,43 +1021,12 @@ fn monitor_loop(state: AppState) {
                 inner.status.pinned_files = 0;
                 inner.status.pinned_bytes = 0;
                 inner.status.locked_bytes = 0;
+                *state.last_pressure_release.lock().unwrap() =
+                    Some(std::time::Instant::now());
                 log(
                     &mut inner,
-                    "RAM pressure beshi, pinned cache chere deya holo jate onno app slow na hoy.",
+                    "Memory pressure is high, so the pinned cache was released. It will reload after a short wait.",
                 );
-            }
-        }
-
-        if settings.game_mode {
-            let mut system = System::new();
-            system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-            let game = system
-                .processes()
-                .values()
-                .map(|p| p.name().to_string_lossy().to_lowercase())
-                .find(|name| GAME_PROCESSES.contains(&name.as_str()));
-            match game {
-                Some(name) if !game_was_running => {
-                    game_was_running = true;
-                    {
-                        let mut inner = state.inner.lock().unwrap();
-                        inner.status.game_detected = name.clone();
-                        log(
-                            &mut inner,
-                            format!("Game Mode: {name} cholche, cache ready kora hocche (trim kora hobe na)."),
-                        );
-                    }
-                    if !settings.folders.is_empty() {
-                        start_cache_inner(&state);
-                    }
-                }
-                None if game_was_running => {
-                    game_was_running = false;
-                    let mut inner = state.inner.lock().unwrap();
-                    inner.status.game_detected = String::new();
-                    log(&mut inner, "Game bondho, Game Mode off.");
-                }
-                _ => {}
             }
         }
     }
@@ -1025,13 +1038,14 @@ pub fn run() {
             settings: Settings::default(),
             status: Status::default(),
             cached_paths: Vec::new(),
-            tracker: UsageTracker::new(),
             pinned: Vec::new(),
         })),
         cancel: Arc::new(AtomicBool::new(false)),
         config_path: Arc::new(Mutex::new(None)),
         worker_running: Arc::new(AtomicBool::new(false)),
         watcher: Arc::new(Mutex::new(None)),
+        generation: Arc::new(Generation::new()),
+        last_pressure_release: Arc::new(Mutex::new(None)),
     };
     let setup_state = state.clone();
 
@@ -1043,6 +1057,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -1060,9 +1075,8 @@ pub fn run() {
             clear_cache,
             release_all,
             benchmark,
-            ram_boost,
-            optimize,
-            temp_cleanup_size
+            check_update,
+            folder_stats
         ])
         .setup(move |app| {
             // Load saved settings.
@@ -1075,20 +1089,9 @@ pub fn run() {
                     }
                 }
             }
-            load_tracker(&setup_state);
             {
                 let mut inner = setup_state.inner.lock().unwrap();
-                // ETW file-I/O learning needs an elevated ETW session.
-                // Until that is enabled and verified, report honestly
-                // instead of showing guessed usage numbers.
-                inner.status.etw_status = if inner.settings.etw_learning {
-                    "not available (ETW needs admin; learning from access times + saved history)"
-                        .into()
-                } else {
-                    "off (learning from access times + saved history)".into()
-                };
-                inner.status.opened_pinned = None;
-                log(&mut inner, "TurboRAM Cache v0.4.0 ready.");
+                log(&mut inner, "TurboRAM Cache v0.5.0 ready.");
             }
             // Honor --minimized (used by autostart): start in the tray.
             if std::env::args().any(|a| a == "--minimized") {
@@ -1132,7 +1135,7 @@ pub fn run() {
             if should_auto {
                 start_cache_inner(&setup_state);
             }
-            // Background monitor: auto boost + game mode.
+            // Background monitor: memory-pressure protection.
             let monitor_state = setup_state.clone();
             std::thread::spawn(move || monitor_loop(monitor_state));
             Ok(())

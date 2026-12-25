@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,107 +7,112 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header>
-  <div class="brand">
-    <div class="logo">⚡</div>
-    <div>
-      <h1>TurboRAM Cache <span class="version">v0.4.0</span></h1>
-      <p data-i18n="tagline">Extra RAM diye HDD fast koro</p>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z"/></svg>
+      <div><strong>TurboRAM Cache</strong><span>v0.5.0</span></div>
     </div>
-  </div>
-  <div class="header-actions">
-    <span id="statusPill" class="pill off">● Bondho</span>
-    <button id="langBtn" class="ghost" title="Language">English</button>
-  </div>
-</header>
-<main>
-  <section class="cards">
-    <div class="card">
-      <span class="card-label">RAM</span>
-      <strong id="ramText">—</strong>
-      <div class="bar"><div id="ramBar"></div></div>
-      <canvas id="ramChart" width="220" height="36"></canvas>
-    </div>
-    <div class="card">
-      <span class="card-label" data-i18n="pinned">Pinned in RAM</span>
-      <strong id="cachedText">0 file • 0 MB</strong>
-      <span class="card-sub" id="pinModeText">—</span>
-      <div class="bar"><div id="progressBar"></div></div>
-      <span class="card-sub" id="progressText"></span>
-    </div>
-    <div class="card">
-      <span class="card-label">Windows Cached RAM</span>
-      <strong id="cachedRamText">—</strong>
-      <span class="card-sub" data-i18n="cachedRamNote">Standby cache (Task Manager-e In use-e dekha jay na)</span>
-    </div>
-    <div class="card">
-      <span class="card-label" data-i18n="refresh">Refresh</span>
-      <strong id="refreshText">0 bar</strong>
-      <span class="card-sub" id="etwText">ETW: —</span>
-    </div>
-    <div class="card">
-      <span class="card-label">Benchmark</span>
-      <strong id="benchText">—</strong>
-      <button id="benchBtn" class="small" data-i18n="measure">Goti mapo</button>
-      <span class="card-sub" data-i18n="benchNote">Disk (unbuffered) → RAM</span>
-    </div>
-  </section>
-  <section class="panel">
-    <div class="panel-head">
-      <h2 data-i18n="folders">Cache folder</h2>
-      <button id="addFolderBtn" class="primary" data-i18n="addFolder">➕ Folder Add</button>
-    </div>
-    <ul id="folderList" class="folders"></ul>
-    <p id="noFolder" class="muted" data-i18n="noFolder">Ekono folder add koroni. HDD-r game / software / project folder add koro.</p>
-  </section>
-  <section class="panel">
-    <h2 data-i18n="settings">Settings</h2>
-    <div class="grid">
-      <label><span data-i18n="profile">Profile</span>
-        <select id="profile">
-          <option value="balanced">Balanced</option>
-          <option value="game">Game</option>
-          <option value="study">Study</option>
-          <option value="office">Office</option>
-        </select>
-      </label>
-      <label><span data-i18n="cacheSize">Cache size</span>: <b id="cacheGbVal">2.0 GB</b>
-        <input type="range" id="cacheGb" min="0.5" max="16" step="0.5" value="2">
-      </label>
-      <label><span data-i18n="maxFile">Max file (MB)</span>
-        <input type="number" id="maxFileMb" min="16" max="8192" step="64" value="512">
-      </label>
-      <label><span data-i18n="refreshMin">Refresh (minute)</span>
-        <input type="number" id="refreshMin" min="2" max="120" value="10">
-      </label>
-      <label class="check"><input type="checkbox" id="autoCache" checked> <span data-i18n="autoCache">App khulle auto-cache</span></label>
-      <label class="check"><input type="checkbox" id="autostart"> <span data-i18n="autostart">Windows-er sathe start</span></label>
-      <label class="check"><input type="checkbox" id="gameMode"> <span data-i18n="gameMode">Game Mode (game cholle auto cache, trim na)</span></label>
-      <label class="check"><input type="checkbox" id="etwLearning"> <span data-i18n="etw">ETW usage learning (admin lage)</span></label>
-    </div>
-  </section>
-  <section class="actions">
-    <button id="startBtn" class="primary big" data-i18n="start">▶ Start Cache</button>
-    <button id="stopBtn" class="big" disabled data-i18n="stop">⏹ Stop</button>
-    <button id="releaseBtn" class="big" data-i18n="releaseAll">Release all</button>
-    <button id="boostBtn" class="big boost">🚀 RAM Boost</button>
-    <button id="optimizeBtn" class="big primary">✨ One-click Optimize</button>
-    <button id="updateBtn" class="big" data-i18n="updateCheck">Update check</button>
-  </section>
-  <section class="panel">
-    <h2 data-i18n="topFiles">RAM-e thaka top file</h2>
-    <ul id="topFiles" class="folders"></ul>
-    <p id="noTopFiles" class="muted" data-i18n="noTopFiles">Cache start korle ekhane file list dekhabe. Folder drag kore app-e chere dileo add hobe.</p>
-    <h2 data-i18n="skipped" style="margin-top:14px">Budget-e dhoreni (skipped)</h2>
-    <ul id="skippedFiles" class="folders"></ul>
-    <p id="noSkipped" class="muted" data-i18n="noSkipped">Kichu skipped hoy ni.</p>
-  </section>
-  <section class="panel">
-    <h2>Log</h2>
-    <pre id="log"></pre>
-  </section>
-  <p class="note" data-i18n="note">Note: Eta file-level RAM cache, PrimoCache-er moto driver-level block cache na. Pinned file update korte chaile age Release all chap dao.</p>
-</main>
+    <nav aria-label="Main">
+      <button class="nav active" data-page="dashboard">
+        <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Dashboard</button>
+      <button class="nav" data-page="folders">
+        <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>Folders</button>
+      <button class="nav" data-page="settings">
+        <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 4a9 9 0 0 1-.1 1.2l2 1.6-2 3.4-2.4-1a9 9 0 0 1-2 1.2L16 21h-4l-.5-2.6a9 9 0 0 1-2-1.2l-2.4 1-2-3.4 2-1.6A9 9 0 0 1 7 12a9 9 0 0 1 .1-1.2l-2-1.6 2-3.4 2.4 1a9 9 0 0 1 2-1.2L12 3h4l.5 2.6a9 9 0 0 1 2 1.2l2.4-1 2 3.4-2 1.6c.06.4.1.8.1 1.2z" transform="scale(.92) translate(1 1)"/></svg>Settings</button>
+      <button class="nav" data-page="activity">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zM4 11h16v2H4zM4 17h10v2H4z"/></svg>Activity</button>
+    </nav>
+    <p class="side-note">Selected folders stay in RAM so they load faster.</p>
+  </aside>
+
+  <main>
+    <section id="page-dashboard" class="page active">
+      <div class="page-head">
+        <div><h1>Dashboard</h1><p id="statusLine">Status: Stopped</p></div>
+        <button id="mainBtn" class="primary">Start cache</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span>In RAM</span><strong id="inRam">0 MB</strong><small id="inRamSub">of 2.0 GB budget</small></div>
+        <div class="stat"><span>Files</span><strong id="fileCount">0</strong><small id="pinMode">Not started</small></div>
+        <div class="stat"><span>Locked in RAM</span><strong id="locked">0 MB</strong><small>VirtualLock result</small></div>
+        <div class="stat"><span>Windows cache</span><strong id="winCache">—</strong><small>Standby + system cache</small></div>
+      </div>
+      <div class="panel">
+        <div class="row between"><strong>Loading</strong><span id="progressText" class="muted">Idle</span></div>
+        <div class="progress" role="progressbar" aria-label="Loading progress"><div id="progressBar"></div></div>
+        <div class="row gap">
+          <button id="releaseBtn">Release all</button>
+          <button id="benchBtn">Speed test</button>
+          <span id="benchText" class="muted">Disk read vs RAM read</span>
+        </div>
+        <p class="muted">Release all before updating a game or app whose files are in RAM.</p>
+      </div>
+      <div class="panel">
+        <strong>System RAM</strong>
+        <div class="progress"><div id="ramBar"></div></div>
+        <p id="ramText" class="muted">—</p>
+      </div>
+    </section>
+
+    <section id="page-folders" class="page">
+      <div class="page-head">
+        <div><h1>Folders</h1><p>Drag a folder here, or add one.</p></div>
+        <button id="addFolderBtn" class="primary">Add folder</button>
+      </div>
+      <div class="panel table-wrap">
+        <table>
+          <thead><tr><th>Path</th><th>Size</th><th>In RAM</th><th>Status</th><th></th></tr></thead>
+          <tbody id="folderRows"></tbody>
+        </table>
+        <div id="emptyFolders" class="empty">
+          <strong>No folders yet</strong>
+          <p>Add a game, software, or project folder from your hard drive.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="page-settings" class="page">
+      <div class="page-head"><div><h1>Settings</h1><p>Changes save automatically.</p></div></div>
+      <div class="panel form">
+        <label>Profile
+          <select id="profile">
+            <option value="balanced">Balanced</option>
+            <option value="game">Game</option>
+            <option value="study">Study</option>
+            <option value="office">Office</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        <label>Cache size: <strong id="cacheGbVal">2.0 GB</strong>
+          <input type="range" id="cacheGb" min="0.5" max="8" step="0.5" value="2">
+          <small id="cacheLimitNote" class="muted"></small>
+        </label>
+        <label>Maximum file size (MB)
+          <input type="number" id="maxFileMb" min="16" max="8192" step="64" value="512">
+        </label>
+        <label>Refresh every (minutes)
+          <input type="number" id="refreshMin" min="2" max="120" value="10">
+        </label>
+        <label class="check"><input type="checkbox" id="autoCache"> Cache on launch</label>
+        <label class="check"><input type="checkbox" id="autostart"> Start with Windows</label>
+        <div class="row gap">
+          <button id="updateBtn">Check for updates</button>
+          <span id="updateText" class="muted"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="page-activity" class="page">
+      <div class="page-head"><div><h1>Activity</h1><p>What the cache is doing, in plain words.</p></div></div>
+      <div class="panel"><strong>Top files in RAM</strong><ul id="topFiles" class="list"></ul>
+        <p id="noTop" class="muted">Start the cache to see files here.</p></div>
+      <div class="panel"><strong>Skipped files</strong><ul id="skippedFiles" class="list"></ul>
+        <p id="noSkipped" class="muted">Nothing was skipped.</p></div>
+      <div class="panel"><strong>Log</strong><pre id="log" tabindex="0"></pre></div>
+    </section>
+  </main>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

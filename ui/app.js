@@ -1,142 +1,93 @@
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const ramHistory = [];
 let settings = null;
-const APP_VERSION = "0.4.0";
+let status = null;
 
-const fmtGB = (bytes) => (bytes / 1073741824).toFixed(1) + " GB";
-const fmtMB = (bytes) => Math.round(bytes / 1048576) + " MB";
+const fmtGB = (b) => (b / 1073741824).toFixed(1) + " GB";
+const fmtMB = (b) => Math.round(b / 1048576) + " MB";
+const fmtSize = (b) => (b >= 1073741824 ? fmtGB(b) : fmtMB(b));
 
-const I18N = {
-  bn: {
-    tagline: "Extra RAM diye HDD fast koro", pinned: "RAM-e pinned",
-    cachedRamNote: "Standby cache (Task Manager-e In use-e dekha jay na)",
-    refresh: "Refresh", measure: "Goti mapo", benchNote: "Disk (unbuffered) → RAM",
-    folders: "Cache folder", addFolder: "➕ Folder Add",
-    noFolder: "Ekono folder add koroni. HDD-r game / software / project folder add koro.",
-    settings: "Settings", profile: "Profile", cacheSize: "Cache size",
-    maxFile: "Max file (MB)", refreshMin: "Refresh (minute)",
-    autoCache: "App khulle auto-cache", autostart: "Windows-er sathe start",
-    gameMode: "Game Mode (game cholle auto cache, trim na)",
-    etw: "ETW usage learning (admin lage)",
-    start: "▶ Start Cache", stop: "⏹ Stop", releaseAll: "Release all",
-    updateCheck: "Update check", topFiles: "RAM-e thaka top file",
-    noTopFiles: "Cache start korle ekhane file list dekhabe. Folder drag kore app-e chere dileo add hobe.",
-    skipped: "Budget-e dhoreni (skipped)", noSkipped: "Kichu skipped hoy ni.",
-    note: "Note: Eta file-level RAM cache, PrimoCache-er moto driver-level block cache na. Pinned file update korte chaile age Release all chap dao.",
-    running: "● Cholche", busy: "● Cache hocche...", off: "● Bondho",
-    times: "bar", remove: "Remove",
-    boostWarn: "RAM Boost onno app-er RAM chere dite bolbe. Game ar samner app bad deya hobe, tobuo kichu app ektu slow hote pare. Chalabe?",
-    dangerWarn: "Eta puro drive ba system folder mone hocche. Cache khub slow hobe ebong onek RAM lagte pare. Tobuo add korbe?",
-    tempAsk: (mb) => `Optimize: RAM Boost + cache refresh hobe. Tar age ${mb} MB purono temp file delete korbe? Cancel dile temp delete hobe na.`,
-    latest: "Tumi latest version-e acho: v",
-    newVersion: (v) => `Notun version ache: v${v}. GitHub Releases theke download koro.`,
-    updateFail: "Update check kora gelo na (internet/GitHub).",
-  },
-  en: {
-    tagline: "Make your HDD faster with extra RAM", pinned: "Pinned in RAM",
-    cachedRamNote: "Standby cache (not shown as In use in Task Manager)",
-    refresh: "Refresh", measure: "Measure speed", benchNote: "Disk (unbuffered) → RAM",
-    folders: "Cache folders", addFolder: "➕ Add folder",
-    noFolder: "No folder added yet. Add a game / software / project folder from your HDD.",
-    settings: "Settings", profile: "Profile", cacheSize: "Cache size",
-    maxFile: "Max file (MB)", refreshMin: "Refresh (minutes)",
-    autoCache: "Auto-cache on launch", autostart: "Start with Windows",
-    gameMode: "Game Mode (auto cache when a game runs, never trim)",
-    etw: "ETW usage learning (needs admin)",
-    start: "▶ Start Cache", stop: "⏹ Stop", releaseAll: "Release all",
-    updateCheck: "Check for updates", topFiles: "Top files in RAM",
-    noTopFiles: "Start the cache to see files here. You can also drag a folder onto the app.",
-    skipped: "Skipped (did not fit budget)", noSkipped: "Nothing was skipped.",
-    note: "Note: This is a file-level RAM cache, not a driver-level block cache like PrimoCache. Press Release all before updating pinned games/software.",
-    running: "● Running", busy: "● Caching...", off: "● Stopped",
-    times: "times", remove: "Remove",
-    boostWarn: "RAM Boost asks other apps to release RAM. Games and the foreground app are skipped, but some apps may stutter briefly. Continue?",
-    dangerWarn: "This looks like a whole drive or a system folder. Caching it will be slow and use lots of RAM. Add it anyway?",
-    tempAsk: (mb) => `Optimize will boost RAM and refresh the cache. Delete ${mb} MB of old temp files first? Cancel keeps temp files.`,
-    latest: "You are on the latest version: v",
-    newVersion: (v) => `A new version is available: v${v}. Download it from GitHub Releases.`,
-    updateFail: "Could not check for updates (internet/GitHub).",
-  },
+const PROFILES = {
+  balanced: { cache_gb: 2, refresh_min: 10, max_file_mb: 512 },
+  game: { cache_gb: 4, refresh_min: 5, max_file_mb: 1024 },
+  study: { cache_gb: 1, refresh_min: 15, max_file_mb: 256 },
+  office: { cache_gb: 2, refresh_min: 10, max_file_mb: 512 },
 };
-const t = () => I18N[settings && settings.language === "en" ? "en" : "bn"];
 
-function applyLanguage(lang) {
-  document.querySelectorAll("[data-i18n]").forEach((el) => {
-    const key = el.dataset.i18n;
-    if (I18N[lang] && I18N[lang][key]) el.textContent = I18N[lang][key];
-  });
-  $("langBtn").textContent = lang === "bn" ? "English" : "বাংলা";
+document.querySelectorAll(".nav").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".page").forEach((p) =>
+      p.classList.toggle("active", p.id === "page-" + btn.dataset.page));
+    if (btn.dataset.page === "folders") refreshFolders();
+  };
+});
+
+function profileForValues() {
+  for (const [name, p] of Object.entries(PROFILES)) {
+    if (Number(settings.cache_gb) === p.cache_gb &&
+        Number(settings.refresh_min) === p.refresh_min &&
+        Number(settings.max_file_mb) === p.max_file_mb) return name;
+  }
+  return "custom";
 }
 
 async function loadSettings() {
   settings = await invoke("get_settings");
-  $("profile").value = settings.profile;
   $("cacheGb").value = settings.cache_gb;
   $("cacheGbVal").textContent = Number(settings.cache_gb).toFixed(1) + " GB";
   $("maxFileMb").value = settings.max_file_mb;
   $("refreshMin").value = settings.refresh_min;
   $("autoCache").checked = settings.auto_cache;
-  $("gameMode").checked = !!settings.game_mode;
-  $("etwLearning").checked = !!settings.etw_learning;
-  applyLanguage(settings.language || "bn");
-  renderFolders();
+  $("profile").value = profileForValues();
   try {
-    const { isEnabled } = window.__TAURI__.autostart;
-    $("autostart").checked = await isEnabled();
-  } catch (e) { /* autostart plugin unavailable in dev */ }
-}
-
-function renderFolders() {
-  const list = $("folderList");
-  list.innerHTML = "";
-  $("noFolder").style.display = settings.folders.length ? "none" : "block";
-  for (const folder of settings.folders) {
-    const li = document.createElement("li");
-    const span = document.createElement("span");
-    span.textContent = "📁 " + folder;
-    const btn = document.createElement("button");
-    btn.className = "small";
-    btn.textContent = t().remove;
-    btn.onclick = async () => {
-      settings = await invoke("remove_folder", { path: folder });
-      renderFolders();
-    };
-    li.append(span, btn);
-    list.appendChild(li);
-  }
+    $("autostart").checked = await window.__TAURI__.autostart.isEnabled();
+  } catch (e) { /* plugin unavailable in dev */ }
 }
 
 async function saveSettings() {
-  settings.profile = $("profile").value;
   settings.cache_gb = parseFloat($("cacheGb").value);
   settings.max_file_mb = parseInt($("maxFileMb").value, 10) || 512;
   settings.refresh_min = parseInt($("refreshMin").value, 10) || 10;
   settings.auto_cache = $("autoCache").checked;
-  settings.game_mode = $("gameMode").checked;
-  settings.etw_learning = $("etwLearning").checked;
+  settings.profile = profileForValues();
+  $("profile").value = settings.profile;
   await invoke("save_settings", { settings });
-  // Profile presets change real values on the backend; reload to show them.
-  await loadSettings();
 }
 
-function drawChart() {
-  const canvas = $("ramChart");
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (ramHistory.length < 2) return;
-  ctx.beginPath();
-  ramHistory.forEach((v, i) => {
-    const x = (i / (ramHistory.length - 1)) * canvas.width;
-    const y = canvas.height - (v / 100) * (canvas.height - 4) - 2;
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = "#2dd4bf";
-  ctx.lineWidth = 2;
-  ctx.stroke();
+async function refreshFolders() {
+  try {
+    const rows = await invoke("folder_stats");
+    const tbody = $("folderRows");
+    tbody.innerHTML = "";
+    $("emptyFolders").style.display = rows.length ? "none" : "block";
+    for (const row of rows) {
+      const tr = document.createElement("tr");
+      const cells = [row.path, fmtSize(row.size_bytes),
+        row.files_in_ram ? fmtSize(row.in_ram_bytes) + " (" + row.files_in_ram + " files)" : "—",
+        row.status];
+      cells.forEach((text, i) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (i === 0) td.className = "path";
+        tr.appendChild(td);
+      });
+      const td = document.createElement("td");
+      const btn = document.createElement("button");
+      btn.textContent = "Remove";
+      btn.onclick = async () => {
+        settings = await invoke("remove_folder", { path: row.path });
+        refreshFolders();
+        refreshStatus();
+      };
+      td.appendChild(btn);
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+  } catch (e) { console.error(e); }
 }
 
-function renderList(id, emptyId, items, prefix) {
+function renderList(id, emptyId, items) {
   const el = $(id);
   const key = (items || []).join("|");
   if (el.dataset.v === key) return;
@@ -144,7 +95,7 @@ function renderList(id, emptyId, items, prefix) {
   el.innerHTML = "";
   for (const item of items || []) {
     const li = document.createElement("li");
-    li.textContent = prefix + item;
+    li.textContent = item;
     el.appendChild(li);
   }
   $(emptyId).style.display = (items || []).length ? "none" : "block";
@@ -152,46 +103,41 @@ function renderList(id, emptyId, items, prefix) {
 
 async function refreshStatus() {
   try {
-    const s = await invoke("get_status");
-    const pill = $("statusPill");
-    if (s.game_detected) { pill.textContent = "🎮 Game Mode: " + s.game_detected; pill.className = "pill busy"; }
-    else if (s.busy) { pill.textContent = t().busy; pill.className = "pill busy"; }
-    else if (s.running) { pill.textContent = t().running; pill.className = "pill on"; }
-    else { pill.textContent = t().off; pill.className = "pill off"; }
-
-    const usedPct = s.total_ram ? (s.used_ram / s.total_ram) * 100 : 0;
-    $("ramText").textContent = fmtGB(s.used_ram) + " / " + fmtGB(s.total_ram) + " (free " + fmtGB(s.free_ram) + ")";
-    $("ramBar").style.width = usedPct + "%";
-    ramHistory.push(usedPct);
-    if (ramHistory.length > 40) ramHistory.shift();
-    drawChart();
-
-    $("cachedText").textContent =
-      s.pinned_files + " file • " + fmtMB(s.pinned_bytes) +
-      (s.locked_bytes ? " (locked " + fmtMB(s.locked_bytes) + ")" : "");
-    $("pinModeText").textContent = s.pin_mode || "—";
-    const pct = s.progress_total ? (s.progress_done / s.progress_total) * 100 : 0;
+    status = await invoke("get_status");
+    const s = status;
+    $("statusLine").textContent = "Status: " +
+      (s.busy ? "Loading files into RAM" : s.running ? "Running" : "Stopped");
+    const main = $("mainBtn");
+    main.textContent = s.running ? "Stop" : "Start cache";
+    $("inRam").textContent = fmtSize(s.pinned_bytes);
+    $("inRamSub").textContent = "of " + Number(settings.cache_gb).toFixed(1) + " GB budget";
+    $("fileCount").textContent = s.pinned_files;
+    $("pinMode").textContent = s.pin_mode || "Not started";
+    $("locked").textContent = fmtSize(s.locked_bytes);
+    $("winCache").textContent = fmtGB(s.cached_ram || 0);
+    const pct = s.progress_total ? (s.progress_done / s.progress_total) * 100 : (s.running ? 100 : 0);
     $("progressBar").style.width = pct + "%";
     $("progressText").textContent = s.busy && s.progress_total
-      ? s.progress_done + " / " + s.progress_total : "";
-    $("cachedRamText").textContent = fmtGB(s.cached_ram || 0);
-    $("refreshText").textContent = s.refresh_count + " " + t().times;
-    $("etwText").textContent = "ETW: " + (s.etw_status || "—") +
-      " | opened-pinned: " + (s.opened_pinned || "not available");
-    $("startBtn").disabled = s.running;
-    $("stopBtn").disabled = !s.running;
-    renderList("topFiles", "noTopFiles", s.top_files, "⚡ ");
-    renderList("skippedFiles", "noSkipped", s.skipped_files, "⏭ ");
-
+      ? s.progress_done + " of " + s.progress_total + " files"
+      : s.running ? "Ready" : "Idle";
+    const usedPct = s.total_ram ? (s.used_ram / s.total_ram) * 100 : 0;
+    $("ramBar").style.width = usedPct + "%";
+    $("ramText").textContent = fmtGB(s.used_ram) + " used of " + fmtGB(s.total_ram) +
+      " (" + fmtGB(s.free_ram) + " available)";
+    // Cache size limit based on this PC's RAM: at most half of total.
+    const maxGb = Math.max(0.5, Math.floor((s.total_ram / 1073741824 / 2) * 2) / 2);
+    $("cacheGb").max = maxGb;
+    $("cacheLimitNote").textContent =
+      "This PC has " + fmtGB(s.total_ram) + " RAM, so the cache is limited to " + maxGb.toFixed(1) + " GB.";
+    renderList("topFiles", "noTop", s.top_files);
+    renderList("skippedFiles", "noSkipped", s.skipped_files);
     const logEl = $("log");
     const text = s.log.join("\n");
     if (logEl.textContent !== text) {
       logEl.textContent = text;
       logEl.scrollTop = logEl.scrollHeight;
     }
-  } catch (e) {
-    console.error(e);
-  }
+  } catch (e) { console.error(e); }
 }
 
 function looksDangerous(path) {
@@ -202,93 +148,83 @@ function looksDangerous(path) {
 }
 
 async function addFolderPath(path) {
-  if (looksDangerous(path) && !confirm(t().dangerWarn)) return;
+  if (looksDangerous(path)) {
+    const ok = await window.__TAURI__.dialog.confirm(
+      "This looks like a whole drive or a system folder. Caching it will be slow and use a lot of RAM. Add it anyway?",
+      { title: "TurboRAM Cache", kind: "warning" }
+    );
+    if (!ok) return;
+  }
   settings = await invoke("add_folder", { path });
-  renderFolders();
+  refreshFolders();
 }
 
 $("addFolderBtn").onclick = async () => {
   const selected = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
   if (selected) await addFolderPath(selected);
 };
-$("startBtn").onclick = async () => { await saveSettings(); await invoke("start_cache"); refreshStatus(); };
-$("stopBtn").onclick = async () => { await invoke("stop_cache"); refreshStatus(); };
-$("releaseBtn").onclick = async () => { await invoke("release_all"); refreshStatus(); };
-$("boostBtn").onclick = async () => {
-  if (!confirm(t().boostWarn)) return;
-  const btn = $("boostBtn");
-  btn.disabled = true;
-  btn.textContent = "🚀 Boost hocche...";
-  try {
-    const r = await invoke("ram_boost");
-    btn.textContent = "🚀 " + Math.round(r.freed_mb) + " MB mukto!";
-  } catch (e) {
-    btn.textContent = "🚀 RAM Boost";
-    console.error(e);
+$("mainBtn").onclick = async () => {
+  if (status && status.running) {
+    await invoke("stop_cache");
+  } else {
+    await saveSettings();
+    await invoke("start_cache");
   }
-  setTimeout(() => { btn.disabled = false; btn.textContent = "🚀 RAM Boost"; }, 3500);
   refreshStatus();
+  refreshFolders();
 };
-$("optimizeBtn").onclick = async () => {
-  const btn = $("optimizeBtn");
-  btn.disabled = true;
-  try {
-    const tempMb = Math.round(await invoke("temp_cleanup_size"));
-    const deleteTemp = tempMb > 0 && confirm(t().tempAsk(tempMb));
-    btn.textContent = "✨ Optimize hocche...";
-    const r = await invoke("optimize", { deleteTemp });
-    btn.textContent = "✨ " + r.message;
-  } catch (e) { console.error(e); }
-  setTimeout(() => { btn.disabled = false; btn.textContent = "✨ One-click Optimize"; }, 5000);
+$("releaseBtn").onclick = async () => {
+  await invoke("release_all");
   refreshStatus();
-};
-$("updateBtn").onclick = async () => {
-  try {
-    const res = await fetch(
-      "https://api.github.com/repos/thisishpprinter-ux/turboram-cache/releases/latest"
-    );
-    if (!res.ok) throw new Error("http " + res.status);
-    const data = await res.json();
-    const latest = String(data.tag_name || "").replace(/^v/, "");
-    if (latest && latest !== APP_VERSION) {
-      alert(t().newVersion(latest));
-      window.open(data.html_url, "_blank");
-    } else {
-      alert(t().latest + APP_VERSION);
-    }
-  } catch (e) {
-    alert(t().updateFail);
-  }
+  refreshFolders();
 };
 $("benchBtn").onclick = async () => {
-  $("benchText").textContent = "Mapchi...";
+  $("benchText").textContent = "Measuring...";
   try {
     const r = await invoke("benchmark");
-    $("benchText").textContent =
-      Math.round(r.first_mb_per_sec) + " → " + Math.round(r.warm_mb_per_sec) + " MB/s";
+    $("benchText").textContent = "Disk " + Math.round(r.first_mb_per_sec) +
+      " MB/s, RAM " + Math.round(r.warm_mb_per_sec) + " MB/s";
   } catch (e) {
     $("benchText").textContent = String(e);
   }
 };
+$("updateBtn").onclick = async () => {
+  $("updateText").textContent = "Checking...";
+  try {
+    const r = await invoke("check_update");
+    $("updateText").textContent = r.message;
+    if (r.update_available && r.url) {
+      const ok = await window.__TAURI__.dialog.confirm(
+        r.message + " Open the download page?",
+        { title: "TurboRAM Cache", kind: "info" }
+      );
+      if (ok) await window.__TAURI__.opener.openUrl(r.url);
+    }
+  } catch (e) {
+    $("updateText").textContent = String(e);
+  }
+};
+$("profile").addEventListener("change", async (e) => {
+  const preset = PROFILES[e.target.value];
+  if (!preset) return;
+  $("cacheGb").value = preset.cache_gb;
+  $("cacheGbVal").textContent = preset.cache_gb.toFixed(1) + " GB";
+  $("refreshMin").value = preset.refresh_min;
+  $("maxFileMb").value = preset.max_file_mb;
+  await saveSettings();
+});
 $("cacheGb").oninput = () => {
   $("cacheGbVal").textContent = Number($("cacheGb").value).toFixed(1) + " GB";
 };
-for (const id of ["profile", "cacheGb", "maxFileMb", "refreshMin", "autoCache", "gameMode", "etwLearning"]) {
+for (const id of ["cacheGb", "maxFileMb", "refreshMin", "autoCache"]) {
   $(id).addEventListener("change", saveSettings);
 }
 $("autostart").addEventListener("change", async (e) => {
   try {
-    const autostart = window.__TAURI__.autostart;
-    if (e.target.checked) await autostart.enable();
-    else await autostart.disable();
+    if (e.target.checked) await window.__TAURI__.autostart.enable();
+    else await window.__TAURI__.autostart.disable();
   } catch (err) { console.error(err); }
 });
-$("langBtn").onclick = async () => {
-  settings.language = settings.language === "en" ? "bn" : "en";
-  applyLanguage(settings.language);
-  renderFolders();
-  await invoke("save_settings", { settings });
-};
 
 try {
   window.__TAURI__.webviewWindow.getCurrentWebviewWindow().onDragDropEvent(async (event) => {
@@ -300,5 +236,5 @@ try {
   });
 } catch (e) { console.error(e); }
 
-loadSettings().then(refreshStatus);
+loadSettings().then(() => { refreshStatus(); refreshFolders(); });
 setInterval(refreshStatus, 1000);

@@ -109,34 +109,6 @@ impl UsageTracker {
         self.entries.is_empty()
     }
 
-    /// Export history for saving to disk: (path, count, last_seen_unix_secs).
-    pub fn export(&self) -> Vec<(String, u32, u64)> {
-        self.entries
-            .iter()
-            .map(|(path, e)| {
-                (
-                    path.to_string_lossy().to_string(),
-                    e.count,
-                    e.last_seen
-                        .duration_since(SystemTime::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0),
-                )
-            })
-            .collect()
-    }
-
-    pub fn import(&mut self, rows: Vec<(String, u32, u64)>) {
-        for (path, count, secs) in rows {
-            self.entries.insert(
-                PathBuf::from(path),
-                UsageEntry {
-                    count,
-                    last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
-                },
-            );
-        }
-    }
 }
 
 /// Score a file's cache value.
@@ -194,8 +166,19 @@ pub fn scan_folder(
     config: &CacheConfig,
     tracker: &UsageTracker,
 ) -> Vec<FileCandidate> {
+    scan_folder_detailed(root, config, tracker).0
+}
+
+/// Like scan_folder, but also lists files that were excluded and why,
+/// so nothing disappears silently.
+pub fn scan_folder_detailed(
+    root: &Path,
+    config: &CacheConfig,
+    tracker: &UsageTracker,
+) -> (Vec<FileCandidate>, Vec<SkippedFile>) {
     let now = SystemTime::now();
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     let mut stack = vec![root.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
@@ -214,6 +197,11 @@ pub fn scan_folder(
             } else if meta.is_file() {
                 let size = meta.len();
                 if is_excluded(&path, size, config) {
+                    skipped.push(SkippedFile {
+                        path,
+                        size,
+                        reason: exclusion_reason(&path, size, config),
+                    });
                     continue;
                 }
                 let last_access = meta.accessed().ok();
@@ -567,14 +555,55 @@ mod tests {
     }
 
     #[test]
-    fn tracker_history_roundtrip() {
-        let mut tracker = UsageTracker::new();
-        tracker.record(Path::new("a.bin"));
-        tracker.record(Path::new("a.bin"));
-        let rows = tracker.export();
-        let mut restored = UsageTracker::new();
-        restored.import(rows);
-        assert_eq!(restored.count_for(Path::new("a.bin")), 2);
+    fn release_during_load_cannot_restore_pins() {
+        let generation = Generation::new();
+        let started = generation.current();
+        // User presses Release all while loading.
+        generation.bump();
+        assert!(!generation.is_current(started));
+        // A fresh pass uses the new generation and may store pins.
+        assert!(generation.is_current(generation.current()));
+    }
+
+    #[test]
+    fn budget_counts_own_pins() {
+        let gb = 1024 * 1024 * 1024;
+        // 8 GB total, 2 GB available, but 2 GB of that is our own pins
+        // already counted out of available: budget must not shrink.
+        let available = effective_available(2 * gb, 2 * gb);
+        assert_eq!(available, 4 * gb);
+        let budget = safe_budget(2 * gb, 8 * gb, available);
+        assert_eq!(budget, 2 * gb);
+    }
+
+    #[test]
+    fn pressure_cooldown_waits() {
+        let now = Instant::now();
+        assert!(pressure_cooldown_elapsed(None, now));
+        assert!(!pressure_cooldown_elapsed(Some(now), now));
+        assert!(pressure_cooldown_elapsed(
+            Some(now - Duration::from_secs(301)),
+            now
+        ));
+    }
+
+    #[test]
+    fn excluded_files_are_listed_with_reason() {
+        let dir = std::env::temp_dir().join("turboram-excluded-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("big.bin"), vec![1u8; 2048]).unwrap();
+        std::fs::write(dir.join("skip.tmp"), vec![1u8; 10]).unwrap();
+        std::fs::write(dir.join("ok.dat"), vec![1u8; 10]).unwrap();
+        let mut config = CacheConfig::default();
+        config.exclude_patterns.clear();
+        config.max_file_bytes = 1024;
+        let (found, skipped) =
+            scan_folder_detailed(&dir, &config, &UsageTracker::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped.iter().any(|f| f.reason.contains("too large")));
+        assert!(skipped.iter().any(|f| f.reason.contains("excluded")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

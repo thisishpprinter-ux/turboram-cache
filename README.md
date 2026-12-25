@@ -2,35 +2,30 @@
 
 **Use your extra RAM as a cache so your hard-drive files open faster.**
 A free, open-source, PrimoCache-inspired file-level RAM cache for Windows,
-built with **Rust + Tauri 2**. Small (~5 MB installer), fast, and pretty —
-deep-orange modern UI with a 3D icon.
+built with **Rust + Tauri 2**. Small (~5 MB installer), with a clean
+Windows 11 style interface.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-## ✨ Features
+## Features
 
-- **Smart RAM cache** — pick HDD folders (games, software, projects); the app
-  scores files by frequency + recency and keeps the best ones warm in RAM,
-  refreshing automatically so they open much faster next time.
-- **Adaptive size** — cache budget shrinks when RAM is under pressure and
-  grows when there is spare memory. Your other apps always come first.
-- **📌 Pinned files (v0.4)** — selected files are memory-mapped read-only,
-  faulted into RAM, and VirtualLock-ed when Windows allows it. If locking
-  hits the Windows working-set limit, the app falls back to standby
-  warming and says so in the UI — no fake numbers.
-- **🚀 RAM Boost** — manual only, with a warning. One click asks other apps
-  to release RAM they are not actively using (working-set trim). System
-  processes, games, and the foreground app are never trimmed.
-- **🎮 Game Mode** — detects popular games (GTA V, Valorant, CS2, PUBG, Dota 2,
-  Fortnite, Minecraft, …) and prepares the cache when they start.
-  Game Mode never trims memory.
-- **✨ One-click Optimize** — RAM Boost + temp cleanup + cache refresh together.
-- **Live dashboard** — RAM graph, Windows cached (standby) RAM, top cached
-  files, cache speed, and a built-in benchmark.
-- **Profiles** — Balanced / Game / Study / Office presets.
-- **Drag & drop folders**, system tray, autostart, Bangla/English toggle.
+- **Pinned RAM cache** — pick folders (games, software, projects); their
+  files are memory-mapped read-only, faulted into RAM, and VirtualLock-ed
+  when Windows allows it. If locking hits the Windows working-set limit,
+  the app falls back to standby warming and says so — no fake numbers.
+- **Safe budget** — never exceeds your limit, always leaves free RAM for
+  Windows, and releases pins under memory pressure (with a cooldown
+  before reloading, so it cannot loop).
+- **Honest lists** — top files in RAM, and skipped files with the reason
+  (too large, excluded type/folder, or budget full).
+- **Folder watching** — changed files are unpinned and reloaded one by
+  one after they stop changing. **Release all** frees everything at once
+  before a game or app update.
+- **Simple pages** — Dashboard, Folders (size, in RAM, status), Settings
+  (profiles, cache size limited by your PC's RAM), Activity (log).
+- **Speed test** — unbuffered disk read vs RAM read, measured honestly.
 - **Proper installers** — `.msi` and NSIS `.exe`, built by GitHub Actions.
 
 ## 📥 Download
@@ -59,9 +54,8 @@ small, super-fast table next to you.
 5. **It refreshes by itself** — every few minutes the app re-checks and keeps
    the cache fresh. If your RAM gets busy with other apps, the cache
    automatically becomes smaller. Your other apps always come first.
-6. **RAM Boost cleans up** — when you press the boost button, the app asks
-   other programs to let go of RAM they are not really using. Nothing is
-   closed or deleted; Windows can give the RAM back any time.
+6. **You stay in control** — Stop or Release all frees the RAM at once,
+   even while files are still loading.
 
 > **Why does Task Manager not show more RAM usage?**
 > Because the cached files live in Windows' *standby cache*. That memory is
@@ -78,18 +72,14 @@ small, super-fast table next to you.
 - It will not fix a failing SSD/HDD.
 - **VirtualLock is limited by Windows.** Locked pages are limited to about
   the process minimum working set; raising it needs the
-  `SE_INC_BASE_PRIORITY_NAME` privilege (admin/power users). Without it,
+  "Increase a process working set" privilege (SeIncreaseWorkingSetPrivilege).
+  Without it,
   only part of the cache can be locked — the UI shows the real locked size
   and the fallback mode.
 - **Pinned (mapped) files can block updates.** While a file is mapped,
   some updaters cannot truncate or replace it. Press **Release all**
   before updating a game/software, then start the cache again. Folder
   watching also reloads changed files automatically.
-- **ETW usage learning is not active yet.** Real file-open learning via
-  ETW (`Microsoft-Windows-Kernel-File`) needs an elevated session. The
-  setting exists, the app reports "not available" honestly, and learning
-  currently uses file access times plus saved history. Opened-pinned
-  statistics show "not available" instead of guessed numbers.
 - The benchmark's disk number uses `FILE_FLAG_NO_BUFFERING`; on an SSD or
   with files already in standby it may still look fast.
 
