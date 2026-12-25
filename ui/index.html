@@ -7,11 +7,12 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div class="aurora" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
 <div class="app">
-  <aside class="sidebar">
+  <aside class="sidebar glass">
     <div class="brand">
-      <svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3"><rect x="14" y="14" width="20" height="20" rx="2"/><path d="M19 14V8M24 14V8M29 14V8M19 40v-6M24 40v-6M29 40v-6M14 19H8M14 24H8M14 29H8M40 19h-6M40 24h-6M40 29h-6"/></g><path fill="currentColor" stroke="none" d="M26 17l-6 9h4l-2 7 7-10h-4l3-6z"/></svg>
-      <div><strong>TurboRAM Cache</strong><span>v0.7.0</span></div>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="18" width="36" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M13 21v7M20 21v7M27 21v7M34 21v7M11 31v5M17 31v5M23 31v5M29 31v5M35 31v5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M30 4a16 16 0 0 1 13 9" fill="none" stroke="#ffb020" stroke-width="3.5" stroke-linecap="round"/><path d="M43 6v8h-8" fill="none" stroke="#ffb020" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><strong>TurboRAM Cache</strong><span>v0.7.1</span></div>
     </div>
     <nav aria-label="Main">
       <button class="nav active" data-page="home">
@@ -21,40 +22,87 @@
       <button class="nav" data-page="settings">
         <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 4a9 9 0 0 1-.1 1.2l2 1.6-2 3.4-2.4-1a9 9 0 0 1-2 1.2L16 21h-4l-.5-2.6a9 9 0 0 1-2-1.2l-2.4 1-2-3.4 2-1.6A9 9 0 0 1 7 12a9 9 0 0 1 .1-1.2l-2-1.6 2-3.4 2.4 1a9 9 0 0 1 2-1.2L12 3h4l.5 2.6a9 9 0 0 1 2 1.2l2.4-1 2 3.4-2 1.6c.06.4.1.8.1 1.2z" transform="scale(.92) translate(1 1)"/></svg>Settings</button>
     </nav>
-    <p class="side-note">Files you use, kept in RAM. A whole drive does not fit — the app chooses wisely. Files not in RAM open at HDD speed.</p>
+    <div class="side-status glass-soft">
+      <span class="dot" id="sideDot"></span>
+      <div><strong id="sideState">Stopped</strong><span id="sideMode">Smart mode</span></div>
+    </div>
   </aside>
 
   <main>
     <section id="page-home" class="page active">
-      <div class="mode-switch" role="tablist" aria-label="Mode">
-        <button id="modeSmart" class="mode active">Smart</button>
-        <button id="modeManual" class="mode">Manual</button>
+      <div class="mode-switch glass" role="tablist" aria-label="Mode">
+        <span class="mode-thumb" id="modeThumb"></span>
+        <button id="modeSmart" class="mode active" role="tab">✦ Smart</button>
+        <button id="modeManual" class="mode" role="tab">Manual</button>
       </div>
       <p id="smartLine" class="smart-line">Add a drive (for example H:) or a folder to begin.</p>
 
-      <div class="hero panel">
-        <div class="meter" aria-label="RAM cache meter">
-          <svg viewBox="0 0 160 160">
-            <circle class="meter-bg" cx="80" cy="80" r="68"></circle>
-            <circle id="meterRing" class="meter-ring" cx="80" cy="80" r="68"></circle>
-          </svg>
-          <div class="meter-center">
-            <strong id="inRam">0 MB</strong>
-            <span id="inRamSub">of 2.0 GB budget</span>
-            <span id="fileCount" class="muted">0 files</span>
+      <!-- SMART VIEW -->
+      <div id="smartView" class="mode-view">
+        <div class="hero panel glass">
+          <div class="meter" aria-label="RAM cache meter">
+            <svg viewBox="0 0 160 160">
+              <defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#2ee66b"/><stop offset="55%" stop-color="#14d8c4"/><stop offset="100%" stop-color="#ffb020"/>
+              </linearGradient></defs>
+              <circle class="meter-bg" cx="80" cy="80" r="68"></circle>
+              <circle id="meterRing" class="meter-ring" cx="80" cy="80" r="68"></circle>
+            </svg>
+            <div class="meter-center">
+              <strong id="inRam">0 MB</strong>
+              <span id="inRamSub">of 2.0 GB budget</span>
+              <span id="fileCount" class="muted">0 files</span>
+            </div>
+          </div>
+          <div class="hero-side">
+            <p class="mode-explain"><strong>Smart is driving.</strong> The app learns which files you open and keeps those in RAM — you just use your PC.</p>
+            <div class="chips" id="smartChips">
+              <span class="chip live" id="chipLearning">Learning: —</span>
+              <span class="chip" id="chipIdle">Loads when idle</span>
+              <span class="chip" id="chipBusy">Pauses when HDD is busy</span>
+              <span class="chip" id="chipSsd">Skips SSD drives</span>
+            </div>
+            <button id="mainBtn" class="power">Turn ON</button>
+            <div class="row gap">
+              <button id="pauseBtn">Pause</button>
+              <button id="releaseBtn">Release all</button>
+              <button id="boostBtn">RAM Boost</button>
+            </div>
+            <p class="muted" id="statusLine">Status: Stopped</p>
+            <p class="muted">Locked in RAM: <b id="locked">0 MB</b> · <span id="pinMode">Not started</span></p>
+            <div class="progress" role="progressbar" aria-label="Loading progress"><div id="progressBar"></div></div>
+            <p class="muted" id="progressText">Idle</p>
           </div>
         </div>
-        <div class="hero-side">
-          <button id="mainBtn" class="power">Turn ON</button>
-          <div class="row gap">
-            <button id="pauseBtn">Pause</button>
-            <button id="releaseBtn">Release all</button>
-            <button id="boostBtn">RAM Boost</button>
+
+        <div class="panel glass insights">
+          <div class="row between"><strong>Smart insights</strong><span class="chip" id="learnChip">Still learning</span></div>
+          <div class="insight-grid">
+            <div class="insight"><strong id="learnedFiles">0</strong><span>files learned</span></div>
+            <div class="insight"><strong id="totalOpens">0</strong><span>opens remembered</span></div>
+            <div class="insight"><strong id="indexedFiles">0</strong><span>files indexed</span></div>
+            <div class="insight"><strong id="hitFiles">0</strong><span>files ready in RAM</span></div>
           </div>
-          <p class="muted" id="statusLine">Status: Stopped</p>
-          <p class="muted">Locked in RAM: <b id="locked">0 MB</b> · <span id="pinMode">Not started</span></p>
-          <div class="progress" role="progressbar" aria-label="Loading progress"><div id="progressBar"></div></div>
-          <p class="muted" id="progressText">Idle</p>
+          <p class="muted" id="insightLine">Open your usual files for a day or two — Smart gets better the more it sees.</p>
+          <div id="smartMost" class="mini-list"></div>
+        </div>
+      </div>
+
+      <!-- MANUAL VIEW -->
+      <div id="manualView" class="mode-view hidden">
+        <div class="panel glass">
+          <p class="mode-explain"><strong>You are driving.</strong> Choose drives and folders below, set the RAM size, then press Start. Nothing loads until you say so.</p>
+          <label class="manual-ram">RAM for cache: <strong id="manualGbVal">2.0 GB</strong>
+            <input type="range" id="manualGb" min="0.5" max="8" step="0.5" value="2">
+          </label>
+          <div class="row gap" style="margin-top:.7rem">
+            <button id="manualStart" class="power small">▶ Start</button>
+            <button id="manualStop">■ Stop</button>
+            <button id="manualPause">Pause</button>
+            <button id="manualBoost">RAM Boost</button>
+          </div>
+          <p class="muted" id="manualStatus">Status: Stopped</p>
+          <div class="progress"><div id="manualProgress"></div></div>
         </div>
       </div>
 
@@ -66,60 +114,61 @@
         </div>
       </div>
       <div id="driveCards" class="cards"></div>
-      <div id="emptyDrives" class="panel empty">
+      <div id="emptyDrives" class="panel glass empty">
+        <svg viewBox="0 0 64 64" aria-hidden="true" class="empty-art"><rect x="8" y="24" width="48" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="3"/><path d="M17 28v9M25 28v9M33 28v9M41 28v9M49 28v9M15 41v6M23 41v6M31 41v6M39 41v6M47 41v6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M40 6a18 18 0 0 1 15 10" fill="none" stroke="#ffb020" stroke-width="3.5" stroke-linecap="round"/><path d="M55 8v9h-9" fill="none" stroke="#ffb020" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <strong>No drive or folder yet</strong>
         <p>Add your HDD (for example H:). Smart mode learns which files you open and keeps those in RAM. System folders are always skipped, and your files are never deleted, moved or changed.</p>
       </div>
-      <p class="muted">Release all before updating an app whose files are in RAM. Pause frees RAM and file handles at once.</p>
     </section>
 
     <section id="page-monitor" class="page">
-      <div class="page-head"><div><h1>Monitor</h1><p>Live numbers, measured — never guessed.</p></div></div>
-      <div class="panel">
+      <div class="page-head"><div><h1>Monitor</h1></div></div>
+      <div class="panel glass">
         <div class="graphs">
-          <div><span>CPU <b id="cpuVal">—</b></span><canvas id="cpuGraph" width="180" height="48"></canvas></div>
-          <div><span>RAM <b id="ramVal">—</b></span><canvas id="ramGraph" width="180" height="48"></canvas></div>
-          <div><span>Disk read <b id="diskReadVal">—</b></span><canvas id="diskReadGraph" width="180" height="48"></canvas></div>
-          <div><span>Disk write <b id="diskWriteVal">—</b></span><canvas id="diskWriteGraph" width="180" height="48"></canvas></div>
+          <div class="graph-card"><span>CPU <b id="cpuVal">—</b></span><canvas id="cpuGraph" width="260" height="64"></canvas></div>
+          <div class="graph-card"><span>RAM <b id="ramVal">—</b></span><canvas id="ramGraph" width="260" height="64"></canvas></div>
+          <div class="graph-card"><span>Disk read <b id="diskReadVal">—</b></span><canvas id="diskReadGraph" width="260" height="64"></canvas></div>
+          <div class="graph-card"><span>Disk write <b id="diskWriteVal">—</b></span><canvas id="diskWriteGraph" width="260" height="64"></canvas></div>
+          <div class="graph-card"><span>Disk active <b id="diskActiveVal">—</b></span><canvas id="diskActiveGraph" width="260" height="64"></canvas></div>
+          <div class="graph-card"><span>Windows cache <b id="winCache">—</b></span>
+            <div class="progress big"><div id="ramBar"></div></div>
+            <p id="ramText" class="muted">—</p></div>
         </div>
-        <p class="muted">Disk active: <b id="diskActiveVal">—</b> · Windows cache: <b id="winCache">—</b></p>
-        <div class="progress"><div id="ramBar"></div></div>
-        <p id="ramText" class="muted">—</p>
         <div class="row gap">
           <button id="benchBtn">Speed test</button>
-          <span id="benchText" class="muted">Honest report: unbuffered disk read vs RAM read, same file.</span>
+          <span id="benchText" class="muted">Unbuffered disk read vs RAM read, same file.</span>
         </div>
       </div>
-      <div class="panel"><strong>Most used — why is this in RAM?</strong>
+      <div class="panel glass"><strong>Most used</strong>
         <ul id="mostUsed" class="list"></ul>
-        <p id="noMost" class="muted">Turn the cache ON to see files and reasons here.</p></div>
-      <div class="panel"><strong>Skipped files</strong><ul id="skippedFiles" class="list"></ul>
+        <p id="noMost" class="muted">Turn the cache ON to see files here.</p></div>
+      <div class="panel glass"><strong>Skipped files</strong><ul id="skippedFiles" class="list"></ul>
         <p id="noSkipped" class="muted">Nothing was skipped.</p></div>
-      <div class="panel"><strong>Activity</strong><pre id="log" tabindex="0"></pre></div>
+      <div class="panel glass"><strong>Activity</strong><pre id="log" tabindex="0"></pre></div>
     </section>
 
     <section id="page-settings" class="page">
       <div class="page-head"><div><h1>Settings</h1><p>Changes save automatically.</p></div></div>
-      <div class="panel form">
+      <div class="panel glass form">
         <label>RAM for cache: <strong id="cacheGbVal">2.0 GB</strong>
           <input type="range" id="cacheGb" min="0.5" max="8" step="0.5" value="2">
           <small id="cacheLimitNote" class="muted"></small>
         </label>
         <label class="check"><input type="checkbox" id="autoCache"> Start cache on launch (Smart waits until the PC is idle)</label>
         <label class="check"><input type="checkbox" id="autostart"> Start with Windows</label>
-        <label>Glass effect: <strong id="glassVal">50%</strong>
+        <label>Liquid glass: <strong id="glassVal">50%</strong>
           <input type="range" id="glassIntensity" min="0" max="100" step="5" value="50">
-          <small class="muted">Shine on buttons when you move the mouse. 0 turns it off.</small>
+          <small class="muted">Frosted-glass blur and shine on panels and buttons. 0 is plain and flat.</small>
         </label>
       </div>
-      <div class="panel form">
+      <div class="panel glass form">
         <strong>Learning (which files you open)</strong>
         <p class="muted" id="learningText">—</p>
         <p class="muted">Learning uses Windows ETW file events and needs administrator rights. Without admin the cache still works, it just cannot learn. At Windows boot, learning needs admin again unless you restart as administrator.</p>
         <label class="check"><input type="checkbox" id="learning"> Learn file usage (ETW)</label>
         <div class="row gap"><button id="adminBtn">Restart as administrator</button></div>
       </div>
-      <div class="panel form">
+      <div class="panel glass form">
         <strong>Always keep</strong>
         <p class="muted">Files, folders, or types like <code>.pdf</code>. These get RAM first (within your limit).</p>
         <ul id="alwaysList" class="list"></ul>
@@ -137,7 +186,7 @@
           <button id="neverPick">Pick folder…</button>
         </div>
       </div>
-      <div class="panel form">
+      <div class="panel glass form">
         <div class="row gap">
           <button id="reportBtn">Copy report</button>
           <span id="reportText" class="muted"></span>
@@ -146,7 +195,24 @@
           <button id="updateBtn">Check for updates</button>
           <span id="updateText" class="muted"></span>
         </div>
-        <p class="muted">Honest limits: this is a file-level cache, not PrimoCache. No kernel driver, no block cache, no deferred write. It will not fix a failing drive.</p>
+      </div>
+      <div class="panel glass form about">
+        <strong>About &amp; Help</strong>
+        <p><strong>TurboRAM Cache v0.7.1</strong> by <strong>Antim Rudra Ame</strong> (Bangladesh). Free and open source.</p>
+        <div class="help-grid">
+          <div><b>Smart mode</b><span>Add a drive; the app learns which files you open and keeps those in RAM. Loads when the PC is idle, pauses while the HDD is busy, skips SSDs.</span></div>
+          <div><b>Manual mode</b><span>You choose drives/folders and RAM size, then press Start. Nothing loads until you say so.</span></div>
+          <div><b>Learning &amp; admin</b><span>Watching file opens needs Windows ETW, which needs administrator. Without it the cache still works — it just cannot learn new habits.</span></div>
+          <div><b>Always keep / Never cache</b><span>Force files in, or keep them out. Never-cache always wins.</span></div>
+          <div><b>Pause &amp; Release all</b><span>Free RAM and file handles at once. Release before updating an app whose files are in RAM.</span></div>
+          <div><b>RAM Boost</b><span>Asks background apps to release RAM. Apps you can see are never touched.</span></div>
+          <div><b>Speed test</b><span>Reads one file from disk (unbuffered), then from RAM, and shows both times.</span></div>
+          <div><b>Honest limits</b><span>File-level cache, not PrimoCache: no kernel driver, no block cache, no deferred write. A whole drive does not fit in RAM, and a file not in RAM opens at HDD speed. It will not fix a failing drive. Your files are never deleted, moved or changed.</span></div>
+        </div>
+        <div class="row gap">
+          <button id="websiteBtn">Website</button>
+          <button id="githubBtn">GitHub</button>
+        </div>
       </div>
     </section>
   </main>

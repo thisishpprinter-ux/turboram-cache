@@ -16,7 +16,7 @@ function esc(text) {
 
 // Glass shine follows the mouse (intensity from Settings).
 document.addEventListener("pointermove", (e) => {
-  const btn = e.target.closest("button");
+  const btn = e.target.closest("button,.card,.panel");
   if (!btn) return;
   const r = btn.getBoundingClientRect();
   btn.style.setProperty("--mx", ((e.clientX - r.left) / r.width * 100) + "%");
@@ -51,6 +51,15 @@ function renderMode() {
   const smart = !settings || settings.mode !== "manual";
   $("modeSmart").classList.toggle("active", smart);
   $("modeManual").classList.toggle("active", !smart);
+  document.querySelector(".mode-switch").classList.toggle("manual", !smart);
+  $("smartView").classList.toggle("hidden", !smart);
+  $("manualView").classList.toggle("hidden", smart);
+  $("sideMode").textContent = smart ? "Smart mode" : "Manual mode";
+  if (settings) {
+    $("manualGb").value = settings.cache_gb;
+    $("manualGbVal").textContent = Number(settings.cache_gb).toFixed(1) + " GB";
+    $("manualGb").max = maxCacheGb;
+  }
 }
 $("modeSmart").addEventListener("click", () => setMode("smart"));
 $("modeManual").addEventListener("click", () => setMode("manual"));
@@ -79,6 +88,31 @@ $("boostBtn").addEventListener("click", async () => {
   refreshStatus();
 });
 
+$("manualStart").addEventListener("click", async () => {
+  await invoke("start_cache"); refreshStatus();
+});
+$("manualStop").addEventListener("click", async () => {
+  await invoke("stop_cache"); refreshStatus();
+});
+$("manualPause").addEventListener("click", async () => {
+  if (status && status.paused) await invoke("resume_cache");
+  else await invoke("pause_cache");
+  refreshStatus();
+});
+$("manualBoost").addEventListener("click", () => $("boostBtn").click());
+$("manualGb").addEventListener("input", () => {
+  $("manualGbVal").textContent = Number($("manualGb").value).toFixed(1) + " GB";
+  $("cacheGb").value = $("manualGb").value;
+  $("cacheGbVal").textContent = $("manualGbVal").textContent;
+});
+$("manualGb").addEventListener("change", saveSettings);
+$("websiteBtn").addEventListener("click", async () => {
+  try { await window.__TAURI__.opener.openUrl("https://thisishpprinter-ux.github.io/turboram-cache/"); } catch (e) {}
+});
+$("githubBtn").addEventListener("click", async () => {
+  try { await window.__TAURI__.opener.openUrl("https://github.com/thisishpprinter-ux/turboram-cache"); } catch (e) {}
+});
+
 $("addDriveBtn").addEventListener("click", async () => {
   const picked = await pickFolder("Choose a drive (for example H:)");
   if (!picked) return;
@@ -102,7 +136,7 @@ async function refreshCards() {
   box.innerHTML = cards.map((c) => {
     const pct = c.size_bytes ? Math.min(100, c.in_ram_bytes / c.size_bytes * 100) : 0;
     const offset = 163 - 163 * pct / 100;
-    return `<div class="card ${c.enabled ? "" : "off"}">
+    return `<div class="card glass ${c.enabled ? "" : "off"}">
       <div class="ring"><svg viewBox="0 0 60 60">
         <circle class="bg" cx="30" cy="30" r="26"></circle>
         <circle class="fg" cx="30" cy="30" r="26" stroke-dashoffset="${offset}"></circle>
@@ -261,11 +295,32 @@ async function refreshStatus() {
     maxCacheGb = Math.max(0.5, Math.floor(status.total_ram / GB / 2 * 2) / 2);
     $("cacheGb").max = maxCacheGb;
     $("ramText").textContent =
-      `${fmt(status.used_ram)} used of ${fmt(status.total_ram)} · ${fmt(status.available_ram)} available`;
+      `${fmt(status.used_ram)} used of ${fmt(status.total_ram)} · ${fmt(status.free_ram)} available`;
     $("ramBar").style.width =
       Math.min(100, status.used_ram / status.total_ram * 100) + "%";
   }
+  $("sideState").textContent = state;
+  $("sideDot").className = "dot" + (status.paused ? " paused" : status.running ? " on" : "");
+  $("manualStatus").textContent = "Status: " + state +
+    " · " + fmt(status.pinned_bytes) + " in RAM (" + status.pinned_files + " files)";
+  $("manualProgress").style.width = $("progressBar").style.width;
+  $("manualPause").textContent = status.paused ? "Resume" : "Pause";
+  const learned = status.learned_files || 0;
+  $("learnedFiles").textContent = learned;
+  $("totalOpens").textContent = status.total_opens || 0;
+  $("indexedFiles").textContent = status.index_files || 0;
+  $("hitFiles").textContent = status.pinned_files || 0;
+  const learningOn = /on/i.test(status.learning_status || "") && !/off/i.test(status.learning_status || "");
+  $("chipLearning").textContent = "Learning: " + (learningOn ? "ON" : "needs admin");
+  $("chipLearning").className = "chip " + (learningOn ? "live" : "warn");
+  $("learnChip").textContent = learned >= 20 ? "Knows your habits" : "Still learning";
+  $("learnChip").className = "chip " + (learned >= 20 ? "live" : "warn");
+  $("insightLine").textContent = learned >= 20
+    ? "Smart knows " + learned + " files you open and keeps the best ones ready."
+    : "Open your usual files for a day or two — Smart gets better the more it sees.";
   const most = status.most_used || [];
+  $("smartMost").innerHTML = most.slice(0, 4).map((m) =>
+    `<div><span class="path" title="${esc(m.path)}">${esc(m.path)}</span><span class="why">${esc(m.reason)}</span></div>`).join("");
   $("noMost").style.display = most.length ? "none" : "block";
   $("mostUsed").innerHTML = most.map((m) =>
     `<li><span class="path" title="${esc(m.path)}">${esc(m.path)}</span>
@@ -278,34 +333,57 @@ async function refreshStatus() {
   if (status.last_speed_test) $("benchText").textContent = status.last_speed_test;
 }
 
-// Live graphs (Monitor)
-const series = { cpu: [], ram: [], read: [], write: [] };
-function draw(id, data, max) {
-  const canvas = $(id), ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+// Live graphs (Monitor) — field names match the Rust Metrics struct:
+// cpu_percent, ram_percent, disk_read_mb_s, disk_write_mb_s, disk_active_percent
+const series = { cpu: [], ram: [], read: [], write: [], active: [] };
+const num = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
+function draw(id, data, max, color) {
+  const canvas = $(id); if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (data.length < 2) return;
+  const pts = data.map((v, i) => [
+    i / (data.length - 1) * W,
+    H - Math.min(1, Math.max(0, v) / max) * (H - 8) - 4,
+  ]);
+  // filled area
   ctx.beginPath();
-  data.forEach((v, i) => {
-    const x = i / Math.max(1, data.length - 1) * canvas.width;
-    const y = canvas.height - Math.min(1, v / max) * (canvas.height - 4) - 2;
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  });
-  ctx.strokeStyle = "#2dd4bf"; ctx.lineWidth = 1.6; ctx.stroke();
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, color + "55"); grad.addColorStop(1, color + "05");
+  ctx.fillStyle = grad; ctx.fill();
+  // line
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+  const [lx, ly] = pts[pts.length - 1];
+  ctx.beginPath(); ctx.arc(lx - 2, ly, 3, 0, Math.PI * 2);
+  ctx.fillStyle = color; ctx.fill();
 }
 async function refreshMetrics() {
+  if (document.hidden) return;
   let m;
   try { m = await invoke("get_metrics"); } catch (e) { return; }
+  const cpu = num(m.cpu_percent), ram = num(m.ram_percent);
+  const read = num(m.disk_read_mb_s), write = num(m.disk_write_mb_s);
+  const active = m.disk_active_percent == null ? null : num(m.disk_active_percent);
   const push = (arr, v) => { arr.push(v); if (arr.length > 40) arr.shift(); };
-  push(series.cpu, m.cpu_percent); push(series.ram, m.ram_percent);
-  push(series.read, m.disk_read_mb); push(series.write, m.disk_write_mb);
-  $("cpuVal").textContent = Math.round(m.cpu_percent) + "%";
-  $("ramVal").textContent = Math.round(m.ram_percent) + "%";
-  $("diskReadVal").textContent = m.disk_read_mb.toFixed(1) + " MB/s";
-  $("diskWriteVal").textContent = m.disk_write_mb.toFixed(1) + " MB/s";
-  $("diskActiveVal").textContent = m.disk_active_percent == null
-    ? "Not available" : Math.round(m.disk_active_percent) + "%";
-  draw("cpuGraph", series.cpu, 100); draw("ramGraph", series.ram, 100);
-  draw("diskReadGraph", series.read, Math.max(10, ...series.read));
-  draw("diskWriteGraph", series.write, Math.max(10, ...series.write));
+  push(series.cpu, cpu); push(series.ram, ram);
+  push(series.read, read); push(series.write, write);
+  push(series.active, active ?? 0);
+  $("cpuVal").textContent = Math.round(cpu) + "%";
+  $("ramVal").textContent = Math.round(ram) + "%";
+  $("diskReadVal").textContent = read.toFixed(1) + " MB/s";
+  $("diskWriteVal").textContent = write.toFixed(1) + " MB/s";
+  $("diskActiveVal").textContent = active == null
+    ? "Not available" : Math.round(active) + "%";
+  draw("cpuGraph", series.cpu, 100, "#2ee66b");
+  draw("ramGraph", series.ram, 100, "#14d8c4");
+  draw("diskReadGraph", series.read, Math.max(10, ...series.read), "#ffb020");
+  draw("diskWriteGraph", series.write, Math.max(10, ...series.write), "#ff8a3d");
+  draw("diskActiveGraph", series.active, 100, "#7ee787");
 }
 
 (async function init() {
