@@ -1142,27 +1142,23 @@ impl PdhDisk {
             use windows::core::PCWSTR;
             use windows::Win32::System::Performance::{
                 PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW,
-                PDH_HCOUNTER, PDH_HQUERY,
             };
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+            let mut query: isize = 0;
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
                 return None;
             }
             let path: Vec<u16> = "\\PhysicalDisk(_Total)\\% Disk Time"
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
-            let mut counter = PDH_HCOUNTER::default();
+            let mut counter: isize = 0;
             if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
                 let _ = PdhCloseQuery(query);
                 return None;
             }
             // First collect primes the rate counter.
             let _ = PdhCollectQueryData(query);
-            Some(Self {
-                query: query.0 as isize,
-                counter: counter.0 as isize,
-            })
+            Some(Self { query, counter })
         }
         #[cfg(not(windows))]
         {
@@ -1175,15 +1171,13 @@ impl PdhDisk {
         unsafe {
             use windows::Win32::System::Performance::{
                 PdhCollectQueryData, PdhGetFormattedCounterValue, PDH_FMT_COUNTERVALUE,
-                PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+                PDH_FMT_DOUBLE,
             };
-            let query = PDH_HQUERY(self.query as *mut std::ffi::c_void);
-            if PdhCollectQueryData(query) != 0 {
+            if PdhCollectQueryData(self.query) != 0 {
                 return None;
             }
             let mut value = PDH_FMT_COUNTERVALUE::default();
-            let counter = PDH_HCOUNTER(self.counter as *mut std::ffi::c_void);
-            if PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, None, &mut value) != 0 {
+            if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut value) != 0 {
                 return None;
             }
             if value.CStatus != 0 {
