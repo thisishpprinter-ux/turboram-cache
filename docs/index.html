@@ -27,7 +27,7 @@
   @keyframes aurora { from{transform:translate3d(-2%,-1%,0) scale(1)} to{transform:translate3d(2%,2%,0) scale(1.08)} }
   .wrap { position:relative; max-width:1020px; margin:0 auto; padding:24px; }
   header { display:flex; justify-content:space-between; align-items:center; padding:14px 0; }
-  .brand { display:flex; gap:10px; align-items:center; font-weight:800; letter-spacing:-.02em; font-size:18px; }
+  .brand { color:var(--text); text-decoration:none; display:flex; gap:10px; align-items:center; font-weight:800; letter-spacing:-.02em; font-size:18px; }
   .brand .logo { width:32px; height:32px; border-radius:9px; display:grid; place-items:center;
     background:linear-gradient(135deg,var(--accent),var(--accent2)); box-shadow:0 0 18px rgba(76,194,255,.45); }
   .brand svg { width:18px; height:18px; fill:#fff; }
@@ -108,10 +108,10 @@
 <div class="glow-bg"></div>
 <div class="wrap">
   <header>
-    <div class="brand">
+    <a class="brand" href="./" aria-label="TurboRAM Cache — home">
       <span class="logo"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z"/></svg></span>
       TurboRAM Cache
-    </div>
+    </a>
     <nav>
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
