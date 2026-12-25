@@ -5,7 +5,7 @@ body{font-family:"Segoe UI",system-ui,sans-serif;color:var(--text);background:ra
 .app{display:flex;min-height:100vh}
 .sidebar{width:13.5rem;flex:0 0 13.5rem;padding:1.1rem .8rem;border-right:1px solid var(--line);background:rgba(10,15,26,.55);backdrop-filter:blur(14px);display:flex;flex-direction:column;gap:1rem}
 .brand{display:flex;gap:.65rem;align-items:center;padding:.2rem .4rem}
-.brand svg{width:1.9rem;height:1.9rem;fill:var(--accent)}
+.brand svg{width:2.1rem;height:2.1rem;color:var(--accent)}
 .brand strong{display:block;font-size:.98rem}
 .brand span{color:var(--muted);font-size:.78rem}
 nav{display:flex;flex-direction:column;gap:.3rem}

@@ -46,6 +46,8 @@ Windows 11 style interface.
 - **Tray panel** — RAM, pinned size, ON/OFF, Pause, RAM Boost, Open.
 - **Honest speed test** — unbuffered disk read vs RAM read, measured.
 - **MSI installer only** — one `.msi`, built by GitHub Actions.
+- **New v0.7.0 logo** — a digital memory chip with a lightning bolt
+  at its centre, simple and readable even at 16 px.
 
 ## 📥 Download
 
