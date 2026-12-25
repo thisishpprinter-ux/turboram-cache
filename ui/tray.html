@@ -19,28 +19,34 @@
 <p>Status: <b id="status">—</b></p>
 <div class="row" style="margin-top:16px">
   <button id="mainBtn" class="primary">Start cache</button>
+  <button id="pauseBtn">Pause</button>
   <button id="boostBtn">RAM Boost</button>
   <button id="openBtn">Open app</button>
 </div>
 <script>
 const invoke = window.__TAURI__.core.invoke;
 const fmt = (b) => (b / 1073741824).toFixed(1) + " GB";
-let running = false;
+let running = false, paused = false;
 async function refresh() {
   try {
     const s = await invoke("get_status");
-    running = s.running;
+    running = s.running; paused = s.paused;
     document.getElementById("ram").textContent = fmt(s.free_ram);
     document.getElementById("pinned").textContent =
       Math.round(s.pinned_bytes / 1048576) + " MB (" + s.pinned_files + " files)";
     document.getElementById("status").textContent =
-      s.busy ? "Loading" : s.running ? "Running" : "Stopped";
-    document.getElementById("mainBtn").textContent = s.running ? "Stop" : "Start cache";
+      s.paused ? "Paused" : s.busy ? "Loading" : s.running ? "ON" : "Stopped";
+    document.getElementById("mainBtn").textContent = (s.running || s.paused) ? "Turn OFF" : "Turn ON";
   } catch (e) { console.error(e); }
 }
 document.getElementById("mainBtn").onclick = async () => {
-  await invoke(running ? "stop_cache" : "start_cache");
+  await invoke((running || paused) ? "stop_cache" : "start_cache");
   refresh();
+};
+document.getElementById("pauseBtn").onclick = async () => {
+  await invoke(paused ? "resume_cache" : "pause_cache");
+  refresh();
+  document.getElementById("pauseBtn").textContent = paused ? "Pause" : "Resume";
 };
 document.getElementById("boostBtn").onclick = async () => {
   const ok = await window.__TAURI__.dialog.confirm(

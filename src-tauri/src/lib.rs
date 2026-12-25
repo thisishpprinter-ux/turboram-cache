@@ -2575,7 +2575,7 @@ pub fn run() {
             }
             {
                 let mut inner = setup_state.inner.lock().unwrap();
-                log(&mut inner, "TurboRAM Cache v0.6.0 ready.");
+                log(&mut inner, "TurboRAM Cache v0.7.0 ready.");
             }
             // Honor --minimized (used by autostart): start in the tray.
             if std::env::args().any(|a| a == "--minimized") {
