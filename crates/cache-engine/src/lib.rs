@@ -494,6 +494,164 @@ pub fn benchmark_read(path: &Path) -> io::Result<(u64, Duration)> {
     Ok((bytes, start.elapsed()))
 }
 
+
+// ---------- v0.7 Smart Drive engine ----------
+
+/// One learned usage record, persisted by the app as JSON.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRecord {
+    pub path: PathBuf,
+    pub opens: u32,
+    pub last_seen_unix: u64,
+}
+
+/// Forget files not opened for `max_age_days` (default use: 90).
+pub fn prune_usage(records: Vec<UsageRecord>, now_unix: u64, max_age_days: u64) -> Vec<UsageRecord> {
+    let cutoff = now_unix.saturating_sub(max_age_days * 86_400);
+    records.into_iter().filter(|r| r.last_seen_unix >= cutoff).collect()
+}
+
+/// Smart score: frequency + recency (14-day half-life) divided by a size
+/// penalty. Small files benefit more on an HDD (seek time dominates), so
+/// on HDD the size penalty is stronger; on SSD everything scores lower
+/// because caching helps less.
+pub fn smart_score(opens: u32, last_seen_unix: Option<u64>, size: u64, now_unix: u64, is_hdd: bool) -> f64 {
+    let frequency = (1.0 + opens as f64).ln() * 12.0;
+    let recency = match last_seen_unix {
+        Some(t) => {
+            let age_days = now_unix.saturating_sub(t) as f64 / 86_400.0;
+            12.0 * 0.5_f64.powf(age_days / 14.0)
+        }
+        None => 0.5,
+    };
+    let size_mb = size as f64 / (1024.0 * 1024.0);
+    let penalty = if is_hdd {
+        (1.0 + size_mb).powf(0.65)
+    } else {
+        (1.0 + size_mb).sqrt()
+    };
+    let drive_factor = if is_hdd { 1.0 } else { 0.35 };
+    (frequency + recency) / penalty * drive_factor
+}
+
+/// Always-keep / never-cache rules. An entry is either an extension
+/// (".mkv" or "*.mkv") or a file/folder path prefix.
+#[derive(Debug, Clone, Default)]
+pub struct RuleSet {
+    pub always_keep: Vec<String>,
+    pub never_cache: Vec<String>,
+}
+
+fn rule_matches(entry: &str, path: &Path) -> bool {
+    let e = entry.trim().to_lowercase();
+    if e.is_empty() { return false; }
+    if let Some(ext) = e.strip_prefix("*.").or_else(|| e.strip_prefix('.')) {
+        if !ext.contains(['\\', '/']) {
+            return path.extension().and_then(|x| x.to_str())
+                .map(|x| x.to_lowercase() == ext).unwrap_or(false);
+        }
+    }
+    let full = path.to_string_lossy().to_lowercase().replace('/', "\\");
+    let prefix = e.replace('/', "\\");
+    let prefix = prefix.trim_end_matches('\\');
+    full == prefix || full.starts_with(&format!("{prefix}\\"))
+}
+
+impl RuleSet {
+    pub fn is_always_keep(&self, path: &Path) -> bool {
+        self.always_keep.iter().any(|e| rule_matches(e, path))
+    }
+    pub fn is_never_cache(&self, path: &Path) -> bool {
+        // Never-cache wins over always-keep: safety first.
+        self.never_cache.iter().any(|e| rule_matches(e, path))
+    }
+}
+
+/// Suggested cache size: 25% of total RAM, at least 1 GB, at most half.
+pub fn suggested_cache_bytes(total_ram: u64) -> u64 {
+    let gb = 1024 * 1024 * 1024;
+    (total_ram / 4).clamp(gb.min(total_ram / 2), total_ram / 2)
+}
+
+/// Protected system locations that Smart Drive never indexes/caches.
+pub fn is_protected_path(path: &Path) -> bool {
+    let full = path.to_string_lossy().to_lowercase().replace('/', "\\");
+    const PROTECTED: &[&str] = &[
+        "\\windows\\", "\\program files\\", "\\program files (x86)\\",
+        "\\programdata\\", "\\system volume information", "\\$recycle.bin",
+        "\\recovery\\", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
+        "\\appdata\\local\\temp\\",
+    ];
+    PROTECTED.iter().any(|p| full.contains(p))
+        || full.ends_with("\\windows")
+        || full.ends_with("\\program files")
+        || full.ends_with("\\program files (x86)")
+}
+
+/// Background index: walk names + sizes only (metadata), never read file
+/// contents. Cancellable, capped, skips protected/excluded locations.
+/// `progress(indexed_count)` is called periodically.
+pub fn index_folder(
+    root: &Path,
+    config: &CacheConfig,
+    rules: &RuleSet,
+    cancel: &AtomicBool,
+    max_files: usize,
+    mut progress: impl FnMut(usize),
+) -> Vec<FileCandidate> {
+    let now = SystemTime::now();
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) || out.len() >= max_files {
+            break;
+        }
+        if is_protected_path(&dir) && dir != root {
+            continue;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            if out.len() >= max_files { break; }
+            let path = entry.path();
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.is_dir() {
+                if !is_protected_path(&path) {
+                    stack.push(path);
+                }
+            } else if meta.is_file() {
+                let size = meta.len();
+                if rules.is_never_cache(&path) || is_protected_path(&path) {
+                    continue;
+                }
+                if is_excluded(&path, size, config) && !rules.is_always_keep(&path) {
+                    continue;
+                }
+                if size == 0 { continue; }
+                let last_write = meta.modified().ok();
+                out.push(FileCandidate {
+                    path,
+                    size,
+                    last_access: meta.accessed().ok(),
+                    last_write,
+                    access_count: 0,
+                    score: score_file(0, last_write, size, now),
+                });
+                if out.len() % 2000 == 0 {
+                    progress(out.len());
+                }
+            }
+        }
+    }
+    progress(out.len());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,11 +866,85 @@ mod tests {
     #[test]
     fn folder_off_drops_its_paths_only() {
         let paths = vec![
-            PathBuf::from("H:\\Games\\a.bin"),
-            PathBuf::from("H:\\Docs\\b.bin"),
+            PathBuf::from("H:/Games/a.bin"),
+            PathBuf::from("H:/Docs/b.bin"),
         ];
-        let kept = retain_outside_root(paths, Path::new("H:\\Games"));
-        assert_eq!(kept, vec![PathBuf::from("H:\\Docs\\b.bin")]);
+        let kept = retain_outside_root(paths, Path::new("H:/Games"));
+        assert_eq!(kept, vec![PathBuf::from("H:/Docs/b.bin")]);
+    }
+
+    #[test]
+    fn smart_score_prefers_used_small_hdd_files() {
+        let now = 1_800_000_000u64;
+        let hot_small = smart_score(30, Some(now), 2 * 1024 * 1024, now, true);
+        let cold_big = smart_score(0, None, 400 * 1024 * 1024, now, true);
+        assert!(hot_small > cold_big);
+        // Same file scores lower on SSD (less benefit).
+        let on_ssd = smart_score(30, Some(now), 2 * 1024 * 1024, now, false);
+        assert!(hot_small > on_ssd);
+        // Recency decays.
+        let old = smart_score(30, Some(now - 60 * 86_400), 2 * 1024 * 1024, now, true);
+        assert!(hot_small > old);
+    }
+
+    #[test]
+    fn usage_prune_forgets_old_files() {
+        let now = 1_800_000_000u64;
+        let records = vec![
+            UsageRecord { path: "a".into(), opens: 3, last_seen_unix: now },
+            UsageRecord { path: "b".into(), opens: 3, last_seen_unix: now - 100 * 86_400 },
+        ];
+        let kept = prune_usage(records, now, 90);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].path, PathBuf::from("a"));
+    }
+
+    #[test]
+    fn always_never_rules_match() {
+        let rules = RuleSet {
+            always_keep: vec!["H:\\Docs".into(), ".pdf".into()],
+            never_cache: vec!["*.mkv".into(), "H:\\Docs\\secret".into()],
+        };
+        assert!(rules.is_always_keep(Path::new("H:\\Docs\\a.txt")));
+        assert!(rules.is_always_keep(Path::new("H:\\x\\b.PDF")));
+        assert!(rules.is_never_cache(Path::new("H:\\Movies\\c.mkv")));
+        assert!(rules.is_never_cache(Path::new("H:\\Docs\\secret\\d.txt")));
+        assert!(!rules.is_never_cache(Path::new("H:\\Docs\\a.txt")));
+    }
+
+    #[test]
+    fn suggested_cache_is_sane() {
+        let gb = 1024 * 1024 * 1024;
+        assert_eq!(suggested_cache_bytes(16 * gb), 4 * gb);
+        assert!(suggested_cache_bytes(4 * gb) <= 2 * gb);
+        assert!(suggested_cache_bytes(64 * gb) <= 32 * gb);
+    }
+
+    #[test]
+    fn protected_paths_are_skipped() {
+        assert!(is_protected_path(Path::new("C:\\Windows\\System32\\x.dll")));
+        assert!(is_protected_path(Path::new("H:\\$Recycle.Bin\\x")));
+        assert!(is_protected_path(Path::new("C:\\pagefile.sys")));
+        assert!(!is_protected_path(Path::new("H:\\Docs\\report.pdf")));
+    }
+
+    #[test]
+    fn index_respects_cap_and_rules() {
+        let dir = std::env::temp_dir().join("turboram-index-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..5 {
+            std::fs::write(dir.join(format!("f{i}.dat")), vec![1u8; 10]).unwrap();
+        }
+        std::fs::write(dir.join("skip.mkv"), vec![1u8; 10]).unwrap();
+        let mut config = CacheConfig::default();
+        config.exclude_patterns.clear();
+        let rules = RuleSet { always_keep: vec![], never_cache: vec!["*.mkv".into()] };
+        let cancel = AtomicBool::new(false);
+        let found = index_folder(&dir, &config, &rules, &cancel, 3, |_| {});
+        assert_eq!(found.len(), 3); // cap
+        let found = index_folder(&dir, &config, &rules, &cancel, 100, |_| {});
+        assert_eq!(found.len(), 5); // mkv excluded by rule
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
