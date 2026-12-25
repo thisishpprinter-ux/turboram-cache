@@ -930,7 +930,12 @@ mod tests {
 
     #[test]
     fn index_respects_cap_and_rules() {
-        let dir = std::env::temp_dir().join("turboram-index-test");
+        // Not temp_dir(): on Windows that is AppData\\Local\\Temp,
+        // which is a protected path and would be skipped entirely.
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("turboram-index-test");
         std::fs::create_dir_all(&dir).unwrap();
         for i in 0..5 {
             std::fs::write(dir.join(format!("f{i}.dat")), vec![1u8; 10]).unwrap();
