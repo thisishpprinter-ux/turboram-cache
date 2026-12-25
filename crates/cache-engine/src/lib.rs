@@ -240,6 +240,67 @@ pub fn select_files(mut candidates: Vec<FileCandidate>, limit_bytes: u64) -> Vec
     picked
 }
 
+/// Why a file is excluded, in plain English for the Activity page.
+pub fn exclusion_reason(path: &Path, size: u64, config: &CacheConfig) -> String {
+    if size == 0 {
+        return "empty file".into();
+    }
+    if size > config.max_file_bytes {
+        return format!(
+            "too large (over {} MB limit)",
+            config.max_file_bytes / (1024 * 1024)
+        );
+    }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if config
+            .exclude_extensions
+            .iter()
+            .any(|x| *x == ext.to_lowercase())
+        {
+            return format!("excluded file type (.{})", ext.to_lowercase());
+        }
+    }
+    "excluded folder (cache/temp/system)".into()
+}
+
+/// Generation counter for cache work. Every stop/release/remove bumps
+/// the generation; a loading pass may only store its pins if the
+/// generation is still the one it started with.
+#[derive(Debug, Default)]
+pub struct Generation {
+    current: std::sync::atomic::AtomicU64,
+}
+
+impl Generation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn current(&self) -> u64 {
+        self.current.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    pub fn bump(&self) -> u64 {
+        self.current
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.current() == generation
+    }
+}
+
+/// Available RAM corrected for our own pins.
+pub fn effective_available(available_ram: u64, own_pinned_bytes: u64) -> u64 {
+    available_ram.saturating_add(own_pinned_bytes)
+}
+
+/// After memory pressure releases the cache, wait before pinning again.
+pub fn pressure_cooldown_elapsed(released_at: Option<Instant>, now: Instant) -> bool {
+    match released_at {
+        None => true,
+        Some(t) => now.duration_since(t) >= Duration::from_secs(300),
+    }
+}
+
 /// A file that did not fit the budget, with the reason shown to the user.
 #[derive(Debug, Clone)]
 pub struct SkippedFile {
