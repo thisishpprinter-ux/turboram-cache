@@ -197,10 +197,11 @@ pub fn scan_folder_detailed(
             } else if meta.is_file() {
                 let size = meta.len();
                 if is_excluded(&path, size, config) {
+                    let reason = exclusion_reason(&path, size, config);
                     skipped.push(SkippedFile {
                         path,
                         size,
-                        reason: exclusion_reason(&path, size, config),
+                        reason,
                     });
                     continue;
                 }
