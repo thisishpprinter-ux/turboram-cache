@@ -100,8 +100,22 @@
     .hero h1{font-size:36px;} .author .name{font-size:40px;} nav{display:none;} }
   .reveal { opacity:0; transform:translateY(22px); transition:opacity .6s ease, transform .6s ease; }
   .reveal.in { opacity:1; transform:none; }
+  .hero .pill,.hero h1,.hero p.lead,.hero .btn,.hero .mono-note { animation:rise .8s cubic-bezier(.2,.7,.2,1) both; }
+  .hero h1{animation-delay:.08s} .hero p.lead{animation-delay:.18s}
+  .hero .btn{animation-delay:.28s} .hero .mono-note{animation-delay:.38s}
+  @keyframes rise { from{opacity:0;transform:translateY(26px)} to{opacity:1;transform:none} }
+  .mock { animation:floaty 7s ease-in-out infinite; }
+  @keyframes floaty { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+  .mock .progress div { animation:fill 2.2s cubic-bezier(.2,.7,.2,1) .5s both; }
+  @keyframes fill { from{width:0} to{width:82%} }
+  .btn.primary { position:relative; overflow:hidden; }
+  .btn.primary::after { content:""; position:absolute; top:0; left:-80%; width:55%; height:100%;
+    background:linear-gradient(105deg,transparent,rgba(255,255,255,.45),transparent);
+    transform:skewX(-20deg); animation:shinebtn 3.6s ease-in-out infinite; }
+  @keyframes shinebtn { 0%,55%{left:-80%} 85%,100%{left:130%} }
   @media (prefers-reduced-motion:reduce){ .author .name{animation:none;} .btn,.card,.step{transition:none;}
-    .glow-bg::before{animation:none;} .reveal{opacity:1;transform:none;transition:none;} }
+    .glow-bg::before{animation:none;} .reveal{opacity:1;transform:none;transition:none;}
+    .hero .pill,.hero h1,.hero p.lead,.hero .btn,.hero .mono-note,.mock,.mock .progress div,.btn.primary::after{animation:none;} }
 </style>
 </head>
 <body>
@@ -132,10 +146,10 @@
       <div class="bar"><span></span><span></span><span></span></div>
       <div class="row"><b>Dashboard</b><span class="status">● running</span></div>
       <div class="stats">
-        <div class="stat"><small>In RAM</small><b>1.8 GB</b></div>
-        <div class="stat"><small>Files</small><b>420</b></div>
-        <div class="stat"><small>Locked in RAM</small><b>640 MB</b></div>
-        <div class="stat"><small>Windows cache</small><b>3.2 GB</b></div>
+        <div class="stat"><small>In RAM</small><b data-count="1.8" data-suffix=" GB">0 GB</b></div>
+        <div class="stat"><small>Files</small><b data-count="420">0</b></div>
+        <div class="stat"><small>Locked in RAM</small><b data-count="640" data-suffix=" MB">0 MB</b></div>
+        <div class="stat"><small>Windows cache</small><b data-count="3.2" data-suffix=" GB">0 GB</b></div>
       </div>
       <div class="progress"><div></div></div>
       <p style="color:var(--muted);margin:12px 0 0;font-size:14.5px">Loading files into RAM… ready when the bar is full.</p>
@@ -215,6 +229,36 @@
     targets.forEach(function(el){ io.observe(el); });
   } else {
     targets.forEach(function(el){ el.classList.add('in'); });
+  }
+  // count the dashboard numbers up
+  document.querySelectorAll('[data-count]').forEach(function(el){
+    var target = parseFloat(el.getAttribute('data-count'));
+    var suffix = el.getAttribute('data-suffix') || '';
+    var decimals = (el.getAttribute('data-count').split('.')[1] || '').length;
+    if(reduced){ el.textContent = target.toFixed(decimals) + suffix; return; }
+    var start = null, dur = 1600;
+    function tick(ts){
+      if(!start) start = ts;
+      var t = Math.min((ts-start)/dur, 1);
+      var eased = 1 - Math.pow(1-t, 3);
+      el.textContent = (target*eased).toFixed(decimals) + suffix;
+      if(t < 1) requestAnimationFrame(tick);
+    }
+    setTimeout(function(){ requestAnimationFrame(tick); }, 450);
+  });
+  // background glow gently follows the mouse
+  if(!reduced){
+    var glow = document.querySelector('.glow-bg');
+    var tx = 0, ty = 0, cx = 0, cy = 0;
+    window.addEventListener('pointermove', function(e){
+      tx = (e.clientX / window.innerWidth - .5) * 26;
+      ty = (e.clientY / window.innerHeight - .5) * 18;
+    });
+    (function drift(){
+      cx += (tx-cx) * .04; cy += (ty-cy) * .04;
+      glow.style.transform = 'translate3d('+cx+'px,'+cy+'px,0)';
+      requestAnimationFrame(drift);
+    })();
   }
 })();
 </script>
