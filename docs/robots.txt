@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://thisishpprinter-ux.github.io/turboram-cache/sitemap.xml
