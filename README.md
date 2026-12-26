@@ -1,9 +1,15 @@
 # ⚡ TurboRAM Cache
 
 **Use your extra RAM as a cache so your hard-drive files open faster.**
-A free, open-source, PrimoCache-inspired file-level RAM cache for Windows,
-built with **Rust + Tauri 2**. Small MSI installer, with a clean
-Windows 11 style interface.
+TurboRAM Cache is free, open-source **RAM cache software for Windows 10/11** —
+a simple **free PrimoCache alternative** that can **cache files in RAM** to
+**make an HDD faster with RAM**: games, software and project folders on a slow
+hard drive open much faster on repeat opens. Built with **Rust + Tauri 2** by
+**Antim Rudra Ame** (Bangladesh). Small MSI installer, clean Windows 11 style
+interface, honest measured numbers.
+
+🌐 **Website:** https://thisishpprinter-ux.github.io/turboram-cache/
+⬇️ **Download:** https://github.com/thisishpprinter-ux/turboram-cache/releases/latest
 
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 ![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-orange)

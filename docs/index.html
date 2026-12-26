@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TurboRAM Cache — Free RAM Cache for Windows | HDD Cache &amp; PrimoCache Alternative</title>
 <meta name="description" content="TurboRAM Cache is a free, open-source RAM cache for Windows 10/11 by Antim Rudra Ame, a law student and developer from Bangladesh. It keeps your most-used files in RAM so games and software on a slow HDD open much faster. A simple PrimoCache alternative, built with Rust and Tauri.">
-<meta name="keywords" content="Antim Rudra Ame, TurboRAM Cache, RAM cache, free RAM cache for Windows, HDD cache, PrimoCache alternative, Windows 10, Windows 11, Rust, Tauri, disk cache, speed up HDD, Bangladesh developer">
+<meta name="keywords" content="Antim Rudra Ame, TurboRAM Cache, RAM cache, free RAM cache for Windows, HDD cache, PrimoCache alternative, Windows 10, Windows 11, Rust, Tauri, disk cache, speed up HDD, Bangladesh developer, free PrimoCache alternative, make HDD faster with RAM, RAM cache software Windows, cache files in RAM, speed up games on HDD">
 <meta name="robots" content="index, follow">
 <meta name="author" content="Antim Rudra Ame">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -14,6 +14,8 @@
 <link rel="manifest" href="site.webmanifest">
 <meta name="theme-color" content="#12060a">
 <link rel="canonical" href="https://thisishpprinter-ux.github.io/turboram-cache/">
+<link rel="alternate" hreflang="en" href="https://thisishpprinter-ux.github.io/turboram-cache/">
+<link rel="alternate" hreflang="x-default" href="https://thisishpprinter-ux.github.io/turboram-cache/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="TurboRAM Cache — Free RAM Cache for Windows">
 <meta property="og:description" content="Keep your most-used files in RAM and make a slow HDD feel fast. Free, open source, honest numbers. A simple PrimoCache alternative for Windows 10/11.">
@@ -74,6 +76,21 @@
         "@id": "https://thisishpprinter-ux.github.io/turboram-cache/#antim-rudra-ame"
       }
     }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {"@type":"Question","name":"What is TurboRAM Cache?","acceptedAnswer":{"@type":"Answer","text":"TurboRAM Cache is a free, open-source RAM cache software for Windows. It caches the files you use most in RAM, so games and software stored on a slow hard drive (HDD) open much faster the next time."}},
+    {"@type":"Question","name":"Is TurboRAM Cache really free?","acceptedAnswer":{"@type":"Answer","text":"Yes. TurboRAM Cache is completely free and open source under the MIT license. There is no paid version, no account, and no trial."}},
+    {"@type":"Question","name":"Is TurboRAM Cache a free PrimoCache alternative?","acceptedAnswer":{"@type":"Answer","text":"Yes, it is a simple free PrimoCache alternative for home users. PrimoCache is a paid kernel-driver block cache; TurboRAM Cache works at file level, caching your most-used files in RAM. It is simpler and free, and it is honest about that difference."}},
+    {"@type":"Question","name":"Does TurboRAM Cache work on Windows 10 and Windows 11?","acceptedAnswer":{"@type":"Answer","text":"Yes. TurboRAM Cache works on Windows 10 and Windows 11 and installs with a small MSI installer."}},
+    {"@type":"Question","name":"Should I cache an HDD or an SSD in RAM?","acceptedAnswer":{"@type":"Answer","text":"A RAM cache helps an HDD the most, because a hard drive is much slower than RAM. TurboRAM Cache skips SSD drives by default in Smart mode, since SSDs are already fast, but you can still cache folders manually."}},
+    {"@type":"Question","name":"How can I make my HDD faster with RAM?","acceptedAnswer":{"@type":"Answer","text":"Install TurboRAM Cache, add your HDD or game folder, and press Start. The app learns which files you open again and again and keeps them in RAM, so repeat opens come from fast memory instead of the slow disk."}},
+    {"@type":"Question","name":"Who made TurboRAM Cache?","acceptedAnswer":{"@type":"Answer","text":"TurboRAM Cache was created by Antim Rudra Ame, a law student and developer from Bangladesh."}}
   ]
 }
 </script>
@@ -242,6 +259,19 @@ kbd{font-family:"JetBrains Mono",monospace;font-size:12.5px;background:rgba(18,6
 .honest{padding:28px 32px;max-width:840px;margin:0 auto;color:var(--muted)}
 .honest b{color:var(--gold-soft)}
 
+
+/* ---------- FAQ / SEO content ---------- */
+.seo-text{max-width:840px;margin:0 auto;color:var(--muted);font-size:16.5px}
+.seo-text b,.seo-text strong{color:var(--gold-soft)}
+.faq{max-width:840px;margin:0 auto;display:grid;gap:12px}
+.faq details{padding:20px 24px}
+.faq summary{cursor:pointer;font-weight:700;font-size:17px;letter-spacing:-.01em;color:var(--text);list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";float:right;color:var(--gold2);font-size:22px;line-height:1;transition:transform .3s var(--spring)}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{color:var(--muted);margin:12px 0 2px;font-size:15.5px}
+.faq a{color:var(--gold2)}
+
 /* ---------- author ---------- */
 .author{text-align:center;padding:92px 0 12px}
 .author .by{font-family:"JetBrains Mono",monospace;color:var(--muted2);font-size:14px;letter-spacing:.16em;text-transform:uppercase}
@@ -299,6 +329,7 @@ footer a:hover{color:var(--gold-soft)}
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
       <a href="https://github.com/thisishpprinter-ux/turboram-cache">GitHub</a>
     </nav>
   </header>
@@ -391,6 +422,36 @@ footer a:hover{color:var(--gold-soft)}
     </div>
   </section>
 
+
+  <section id="why" aria-labelledby="why-h">
+    <h2 id="why-h">A free PrimoCache alternative <span class="grad">for a slow HDD</span></h2>
+    <div class="seo-text">
+      <p>If you searched for a <strong>free PrimoCache alternative</strong>, or a simple way to <strong>make your HDD faster with RAM</strong>, TurboRAM Cache is built for exactly that. It is <strong>RAM cache software for Windows</strong> that can <strong>cache files in RAM</strong> — your games, your software, your project folders — so the second, third and every next open comes from fast memory instead of a slow spinning disk.</p>
+      <p>Unlike paid disk-cache tools, TurboRAM Cache is free and open source, and it shows honest, measured numbers. Add a whole hard drive and let Smart mode learn which files you really open, or choose folders yourself in Manual mode. It is an easy way to speed up games and apps on an HDD without buying an SSD or paying for caching software.</p>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-h">
+    <h2 id="faq-h">Frequently asked <span class="grad">questions</span></h2>
+    <p class="sub">Quick answers about this free RAM cache for Windows.</p>
+    <div class="faq">
+      <details class="glass" open><summary>What is TurboRAM Cache?</summary>
+        <p>TurboRAM Cache is free, open-source <strong>RAM cache software for Windows</strong>. It keeps the files you use most in RAM, so games and software on a slow hard drive (HDD) open much faster the next time.</p></details>
+      <details class="glass"><summary>Is TurboRAM Cache really free?</summary>
+        <p>Yes — completely free and open source under the MIT license. No paid version, no account, no trial. Download it from the <a href="https://github.com/thisishpprinter-ux/turboram-cache/releases/latest">latest release on GitHub</a>.</p></details>
+      <details class="glass"><summary>Is it a free PrimoCache alternative?</summary>
+        <p>Yes, it is a simple <strong>free PrimoCache alternative</strong> for home users. PrimoCache is a paid kernel-driver block cache; TurboRAM Cache works at file level and caches your most-used files in RAM. Simpler, free, and honest about the difference.</p></details>
+      <details class="glass"><summary>Does it work on Windows 10 and Windows 11?</summary>
+        <p>Yes. TurboRAM Cache works on <strong>Windows 10 and Windows 11</strong> and installs with a small MSI installer.</p></details>
+      <details class="glass"><summary>HDD or SSD — which should I cache in RAM?</summary>
+        <p>A RAM cache helps an <strong>HDD</strong> the most, because a hard drive is far slower than RAM. Smart mode skips SSD drives by default since they are already fast, but you can cache any folder manually.</p></details>
+      <details class="glass"><summary>How can I make my HDD faster with RAM?</summary>
+        <p>Install TurboRAM Cache, add your HDD or game folder, and press Start. The app learns which files you open again and again and keeps them in RAM, so repeat opens come from fast memory instead of the slow disk.</p></details>
+      <details class="glass"><summary>Who made TurboRAM Cache?</summary>
+        <p>TurboRAM Cache was created by <strong>Antim Rudra Ame</strong>, a law student and developer from Bangladesh. See <a href="#about-antim-rudra-ame">about the author</a>.</p></details>
+    </div>
+  </section>
+
   <section class="author" id="about-antim-rudra-ame" aria-labelledby="author-h">
     <h2 id="author-h" class="by" style="margin:0">About the author</h2>
     <div class="name">Antim Rudra Ame</div>
@@ -462,7 +523,7 @@ footer a:hover{color:var(--gold-soft)}
   }
 
   /* scroll reveal with stagger inside grids */
-  var targets=document.querySelectorAll('h2,.sub,.card,.step,.honest,.author');
+  var targets=document.querySelectorAll('h2,.sub,.card,.step,.honest,.author,.faq details,.seo-text');
   targets.forEach(function(el){
     el.classList.add('reveal');
     var parent=el.parentElement;
