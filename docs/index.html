@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TurboRAM Cache — Free RAM Cache for Windows | HDD Cache &amp; PrimoCache Alternative</title>
-<meta name="description" content="TurboRAM Cache is a free, open-source RAM cache for Windows 10/11. It keeps your most-used files in RAM so games and software on a slow HDD open much faster. A simple PrimoCache alternative, built with Rust and Tauri by Antim Rudra Ame.">
-<meta name="keywords" content="TurboRAM Cache, RAM cache, free RAM cache for Windows, HDD cache, PrimoCache alternative, Windows 10, Windows 11, Rust, Tauri, disk cache, speed up HDD">
+<meta name="description" content="TurboRAM Cache is a free, open-source RAM cache for Windows 10/11 by Antim Rudra Ame, a law student and developer from Bangladesh. It keeps your most-used files in RAM so games and software on a slow HDD open much faster. A simple PrimoCache alternative, built with Rust and Tauri.">
+<meta name="keywords" content="Antim Rudra Ame, TurboRAM Cache, RAM cache, free RAM cache for Windows, HDD cache, PrimoCache alternative, Windows 10, Windows 11, Rust, Tauri, disk cache, speed up HDD, Bangladesh developer">
 <meta name="robots" content="index, follow">
 <meta name="author" content="Antim Rudra Ame">
 <link rel="canonical" href="https://thisishpprinter-ux.github.io/turboram-cache/">
@@ -14,23 +14,61 @@
 <meta property="og:description" content="Keep your most-used files in RAM and make a slow HDD feel fast. Free, open source, honest numbers. A simple PrimoCache alternative for Windows 10/11.">
 <meta property="og:url" content="https://thisishpprinter-ux.github.io/turboram-cache/">
 <meta property="og:site_name" content="TurboRAM Cache">
+<meta property="article:author" content="Antim Rudra Ame">
+<meta property="og:author" content="Antim Rudra Ame">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="TurboRAM Cache — Free RAM Cache for Windows">
 <meta name="twitter:description" content="Keep your most-used files in RAM and make a slow HDD feel fast. Free, open source, built with Rust and Tauri.">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "TurboRAM Cache",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "0.7.1",
-  "description": "Free, open-source RAM cache for Windows. Keeps your most-used files in RAM so games and software on a slow HDD open much faster. A simple PrimoCache alternative built with Rust and Tauri.",
-  "url": "https://thisishpprinter-ux.github.io/turboram-cache/",
-  "downloadUrl": "https://github.com/thisishpprinter-ux/turboram-cache/releases/latest",
-  "author": { "@type": "Person", "name": "Antim Rudra Ame" },
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "license": "https://opensource.org/licenses/MIT"
+  "@graph": [
+    {
+      "@type": "Person",
+      "@id": "https://thisishpprinter-ux.github.io/turboram-cache/#antim-rudra-ame",
+      "name": "Antim Rudra Ame",
+      "jobTitle": "Law student and software developer",
+      "description": "Antim Rudra Ame is a law student and developer from Bangladesh and the creator of TurboRAM Cache, a free open-source RAM cache for Windows.",
+      "nationality": {
+        "@type": "Country",
+        "name": "Bangladesh"
+      },
+      "url": "https://thisishpprinter-ux.github.io/turboram-cache/",
+      "sameAs": [
+        "https://github.com/thisishpprinter-ux"
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "TurboRAM Cache",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Windows 10, Windows 11",
+      "softwareVersion": "0.7.1",
+      "description": "Free, open-source RAM cache for Windows by Antim Rudra Ame. Keeps your most-used files in RAM so games and software on a slow HDD open much faster. A simple PrimoCache alternative built with Rust and Tauri.",
+      "url": "https://thisishpprinter-ux.github.io/turboram-cache/",
+      "downloadUrl": "https://github.com/thisishpprinter-ux/turboram-cache/releases/latest",
+      "author": {
+        "@id": "https://thisishpprinter-ux.github.io/turboram-cache/#antim-rudra-ame"
+      },
+      "creator": {
+        "@id": "https://thisishpprinter-ux.github.io/turboram-cache/#antim-rudra-ame"
+      },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "license": "https://opensource.org/licenses/MIT"
+    },
+    {
+      "@type": "WebSite",
+      "name": "TurboRAM Cache by Antim Rudra Ame",
+      "url": "https://thisishpprinter-ux.github.io/turboram-cache/",
+      "author": {
+        "@id": "https://thisishpprinter-ux.github.io/turboram-cache/#antim-rudra-ame"
+      }
+    }
+  ]
 }
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -207,6 +245,8 @@ kbd{font-family:"JetBrains Mono",monospace;font-size:12.5px;background:rgba(18,6
   filter:drop-shadow(0 0 26px rgba(232,163,61,.5));animation:shine 6s linear infinite}
 @keyframes shine{to{background-position:300% 0}}
 .author .from{color:var(--muted);font-size:17px}
+.author .bio{max-width:640px;margin:18px auto 0;color:var(--muted);font-size:16px}
+.author .bio a{color:var(--gold2)}
 footer{text-align:center;color:var(--muted2);padding:46px 0 28px;font-size:14px;border-top:1px solid var(--border-soft);margin-top:60px}
 footer a{color:var(--gold2);text-decoration:none;transition:color .25s}
 footer a:hover{color:var(--gold-soft)}
@@ -345,15 +385,16 @@ footer a:hover{color:var(--gold-soft)}
     </div>
   </section>
 
-  <section class="author" aria-label="About the author">
-    <div class="by">Created by</div>
+  <section class="author" id="about-antim-rudra-ame" aria-labelledby="author-h">
+    <h2 id="author-h" class="by" style="margin:0">About the author</h2>
     <div class="name">Antim Rudra Ame</div>
     <div class="from">from Bangladesh 🇧🇩</div>
+    <p class="bio"><strong>Antim Rudra Ame</strong> is a law student and developer from Bangladesh, and the creator of TurboRAM Cache. He built this free, open-source RAM cache for Windows so that people with a slow HDD can open their games and software much faster, without paying for expensive caching software. You can see more of Antim Rudra Ame's work on <a href="https://github.com/thisishpprinter-ux" aria-label="Antim Rudra Ame on GitHub">his GitHub profile</a>.</p>
   </section>
   </main>
 
   <footer>
-    TurboRAM Cache — free and open source under the MIT license<br>
+    TurboRAM Cache by Antim Rudra Ame — free and open source under the MIT license<br>
     <a href="https://github.com/thisishpprinter-ux/turboram-cache">github.com/thisishpprinter-ux/turboram-cache</a>
   </footer>
 </div>
