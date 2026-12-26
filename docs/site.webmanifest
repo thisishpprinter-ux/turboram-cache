@@ -1,0 +1,16 @@
+{
+  "name": "TurboRAM Cache",
+  "short_name": "TurboRAM",
+  "description": "Free RAM cache for Windows by Antim Rudra Ame",
+  "start_url": "/turboram-cache/",
+  "display": "standalone",
+  "background_color": "#12060a",
+  "theme_color": "#12060a",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/thisishpprinter-ux/turboram-cache/main/src-tauri/icons/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
